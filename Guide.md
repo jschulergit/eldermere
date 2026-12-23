@@ -31,7 +31,7 @@ Press **G** to follow a 108-second loop over the bridge, past the castle, across
 | 0 | Visit Oak Grove beside the windmill and inspect the bark and canopy at low speed |
 | T | Start or pause a 10-minute day and night cycle at the current time |
 | N | Toggle Night and the last daylight setting, including during a guided flight |
-| M | Open the map. Pick a landmark, a ground-level view or a stop under Flora or Village. You can also click directly on the terrain |
+| M | Open the map. Choose Places, Towns or Bridges, or click directly on the terrain |
 | Escape | Stop flight and reset the camera to Crown Vale |
 | G | Start, pause or resume the guided flight |
 | H / F | Toggle the interface / fullscreen |
@@ -40,6 +40,22 @@ Press **G** to follow a 108-second loop over the bridge, past the castle, across
 Press **7** and fly up the aisle to see the rose window, stone ribs and candlelit altar. Press **8** for a view from the keep's entrance toward the throne. Both rooms open directly onto the landscape. Back out through the doors with **S**. Flight slows near each doorway for close inspection. Hold **Z** for finer control or **Shift** to accelerate.
 
 Press **0** to start beside an old oak. Hold **Z** and use **A** or **D** to move sideways across the bark. Follow the trunk upward with **E** to see how the branches divide. Move beyond the grove to return to cruising speed. Use **H** to hide the interface. The local server also accepts a [direct link to Oak Grove](http://127.0.0.1:4196/#grove).
+
+## Merchant roads
+
+Press **M** and select **Towns** or **Bridges**. Gold lines trace the merchant roads. Blue spans mark the crossings. Choose the view first, then click a numbered pin or a name. The arrows beside the location name keep the current view as you move through that list.
+
+The eight inhabited islands have 17 gathering places connected by roads and 15 bridges. Seven tiny shoals carry navigation lights. Fountain Court surrounds the original fountain. The 16 newer squares each have a covered well. Follow the cart tracks from the paving to the cottages, workshops and fenced yards. Watch for baskets, trade colours, barrels, drying racks and smoke from the hearths.
+
+| Start here | What to look for |
+| --- | --- |
+| [Redford market square](http://127.0.0.1:4196/#redford) | Wine casks and a timber inn below the mountain. Follow the road south to Redford Arches. |
+| [Little Wick farmyard](http://127.0.0.1:4196/?yard#littlewick) | Sheep beside the sea. Follow the path past the well toward the two wooden crossings. |
+| [Eastwatch overlook](http://127.0.0.1:4196/?above#eastwatch) | The island square and the stone approach across Eastgate. |
+| [Longwater overlook](http://127.0.0.1:4196/?above#longwater) | A 133-metre stone bridge across the southern inlet. Descend over the water to fly through an arch. |
+| [Little Wick after dark](http://127.0.0.1:4196/?night#littlewick) | Lanterns light the paving as the market crowd thins. |
+
+Porters and shoppers walk and gesture in the squares. Livestock and carts are posed scenery. Trade goods identify each town's craft. There is no trading simulation. The local links above also work as query strings and fragments appended to the offline file.
 
 ## Flora
 
@@ -73,7 +89,7 @@ Press **M** and choose a **Village** view. For a short flight, start at **Grape 
 
 ## Time of day
 
-Click **Auto** beside the clock or press **T** to run a complete 24-hour cycle in 10 real minutes. Press **T** again to pause at the current light. Try [starting with Auto on](http://127.0.0.1:4196/?auto) for a morning flight. Auto follows elapsed time, so it runs at the same speed across frame rates and continues during guided flight. It works independently of the wind and water animation setting.
+Click **Auto** beside the clock or press **T** to run a complete 24-hour cycle in 10 real minutes. Press **T** again to pause at the current light. Try [starting with Auto on](http://127.0.0.1:4196/?auto) for a morning flight. Auto follows elapsed time, so it runs at the same speed across frame rates and continues during guided flight. It works independently of the wind, water and townsfolk animation setting.
 
 Open **Scene settings** with the sliders button and drag **Time of day** to see the sky, shadows, village lights and water change as you drag. You can also choose Sunrise, Morning dew, High noon, Afternoon, Golden hour, Sunset or Night. Choosing a specific time pauses the clock. Check **Auto day / night** to continue from that time.
 
@@ -85,7 +101,7 @@ Visit **9** for the moon and lantern reflections under Stonebridge. Try **3** or
 
 Open the [meadow at 07:15](http://127.0.0.1:4196/?morning#flowers). In the offline viewer, select **Morning dew** in Scene settings, then open the map with **M** and select **Wildflowers**. Between 06:00 and 10:00 that viewpoint faces east from the shade of the old oak. Press **H** to hide the controls.
 
-Watch the sunlit tips of the grasses and the small reflections on the petals as a gust passes. The same gust reaches the barley, reeds and tree crowns at different times. Clear **Animated wind and water** to hold the plants still while you scrub the time slider. The moisture highlights fade through the morning and disappear by 10:39. The automatic cycle and the wind switch operate independently.
+Watch the sunlit tips of the grasses and the small reflections on the petals as a gust passes. The same gust reaches the barley, reeds and tree crowns at different times. Clear **Animate wind, water and townsfolk** to hold the plants still while you scrub the time slider. The moisture highlights fade through the morning and disappear by 10:39.
 
 ## Graphics
 

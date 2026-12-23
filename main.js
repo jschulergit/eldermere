@@ -10,6 +10,9 @@ import {createMeadow} from './meadow.js';
 import {createWetlands} from './wetlands.js';
 import {createGrove} from './grove.js';
 import {createGardens} from './gardens.js';
+import {towns} from './routes.js';
+import {streetTrees} from './settlements.js';
+import {townsfolk} from './townsfolk.js';
 import {createRoses} from './roses.js';
 import {createPlanters} from './planters.js';
 import {createUnderwood,woodlandFloor} from './underwood.js';
@@ -68,10 +71,15 @@ async function run(){
   const ecology=createEcology(land);
   for(const [i,t] of villageTrees().entries())land.trees.push({...t,y:land.heightAt(t.x,t.z),seed:(.13+i*.623)%1});
   thickets(land,ecology);
+  streetTrees(towns,land);
   const trees=createForest(scene,land.trees);
   const groundWait=terrain(scene,land);
   await stage(42,'Raising the keep');
   const keep=buildArchitecture(scene,land.heightAt);
+  const residents=townsfolk(scene,[
+    ...towns.map(t=>({...t,y:t.y+.046})),
+    {x:-84,y:5.011,z:74,theme:'guild',seed:5487,size:'small',name:'Fountain Court'}
+  ]);
   const church=createChurch(scene);
   const harbour=createHarbour(scene,land.heightAt,keep.wood);
   const margins=fields(scene,land,ecology);
@@ -184,9 +192,10 @@ async function run(){
     gardens.update(camera);
     roses.update(camera);
     planters.update(camera);
+    residents.update(camera,clock,night);
     underwood.update(camera);
     rocks.update(camera,quality);harbour.update(clock,night);margins.update(camera,reach);church.update(clock,camera,night);
-    meadow.update(camera,reach);keep.update(clock,night);wildlife.update(clock,night,camera);sky.update(clock,warmth,night);
+    meadow.update(camera,reach);keep.update(clock,night,camera,quality);wildlife.update(clock,night,camera);sky.update(clock,warmth,night);
     renderer.shadowMap.needsUpdate=dirty||total%[6,3,2][quality]===0;
     sea.update(renderer,camera,clock,warmth,quality,dirty,night);
     draw(clock,warmth,quality,night);

@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import {greatHall} from './great-hall.js';
 import {lamps,lightField,afterDark} from './lamps.js';
+import {towns,bridges} from './routes.js';
+import {settlement,riverCourt,beacons} from './settlements.js';
+import {crossing} from './crossings.js';
 
 // Each precinct is assembled as a small set of static, material-sorted buffers.
 // Distances are in metres. Local +Z runs towards the front of a building.
@@ -23,11 +26,11 @@ export function villageTrees(){
 
 export function buildArchitecture(scene,heightAt){
   const nightLights=lamps(scene);
-  let paneHeat=0;
+  let paneHeat=0,borough=false;
   function nightPane(x,y,z,lit){
     const [u,v,w]=world([x,y,z]);
     const hash=Math.abs(sin(u*22.91+v*61.39+w*4.31)*4431.21)%1;
-    paneHeat=u>230?0:lit?1.05+.38*hash:hash>.44?.29+.7*hash:0;
+    paneHeat=!borough&&u>230?0:lit?1.05+.38*hash:hash>.44?.29+.7*hash:0;
     if(!paneHeat)return;
     const p=new THREE.Vector3(u,v,w);
     if(parent!==scene)parent.localToWorld(p);
@@ -579,11 +582,27 @@ export function buildArchitecture(scene,heightAt){
     round('solid',iron,x,y+.21,z+.442,.23,.049,.181,6);
     for(let i=0;i<6;i++)box('solid',iron,x+.155*sin(i*τ/6),y-.18,z+.442+.155*cos(i*τ/6),.026,.391,.027);
   }
-  function cottage(w,d,tall=false,inn=false){
-    shade(0,0,w+6,d+6);
-    const tile=pick(tiles),plaster=pick(walls),shutter=pick([0x597467,oak,0x457073,0x9e5733]);
+  function cottage(w,d,tall=false,inn=false,style=null){
+    const tile=style?.tile??pick(tiles),plaster=style?.wall??pick(walls),shutter=style?.shutter??pick([0x597467,oak,0x457073,0x9e5733]);
     const lower=3.37,H=lower+(tall?2.94:0),r=w/2,b=d/2,R=w*(.48+rnd()*.25);
     const e=tall?.23:0;
+    if(style&&!style.detail){
+      box('plaster',plaster,0,-1.1,0,w+2*e,H+1.1,d+2*e,.38,.9);
+      for(const s of sides)place(0,0,0,s<0?π:0,()=>{
+        const a=r+e,Z=b+e;
+        face('plaster',plaster,[-a,H,Z],[a,H,Z],[0,H+R,Z]);
+        face('tile',tile,[a+.54,H-.54*R/a,Z+.54],[a+.54,H-.54*R/a,-Z-.54],[0,H+R,-Z-.54],[0,H+R,Z+.54]);
+        panel('wood',timber,0,H-.22,Z+.015,2*a,.21);
+        for(const side of sides){
+          panel('wood',timber,side*(a-.1),0,Z+.01,.18,H);
+          panel('solid',dark,side*w*.32,1,Z+.02,1,1.35);
+          if(tall)panel('solid',dark,side*w*.32,4,Z+.02,1,1.36);
+        }
+        panel('wood',timber,0,0,Z+.01,1.48,2.59);
+      });
+      return;
+    }
+    shade(0,0,w+(style?4:6),d+(style?4:6));
     box('stone',base,0,-1.15,0,w+.13,1.78,d+.13,.45,.82);
     box('plaster',plaster,0,.56,0,w,lower-.51,d,.62,.89);
     if(tall)box('plaster',plaster,0,lower,0,w+e*2,H-lower,d+e*2,.94,.82);
@@ -631,7 +650,7 @@ export function buildArchitecture(scene,heightAt){
             if(planted)planter(xx,y+(level?.62:1),Z+.04);
             // Record actual sills so the ground-floor boxes follow the random
             // window layout, never the neighbouring door or a braced bay.
-            if(!level)windowSeats.push({at:world([xx,1,Z+.04]),yaw,side:j,bay:i,planted});
+            if(!level&&!borough)windowSeats.push({at:world([xx,1,Z+.04]),yaw,side:j,bay:i,planted});
           }else{
             beam('wood',oak,[x,y+.65,Z+.038],[x+span,Y-.22,Z+.038],.14);
           }
@@ -653,7 +672,7 @@ export function buildArchitecture(scene,heightAt){
         box('wood',timber,0,H+R*.43,Z,.16,R*.56,.16);
         box('wood',timber,0,H+R*.42,Z,(w+e*2)*.59,.17,.17);
         window(0,H+.26,Z,.95,min(1.45,R*.39));
-        if(!tall&&j===0)windowSeats.push({at:world([0,H+.16,Z]),yaw,side:j,gable:true});
+        if(!tall&&j===0&&!borough)windowSeats.push({at:world([0,H+.16,Z]),yaw,side:j,gable:true});
       }
     });
     gable(H,w+2*e,d+2*e,R,tile,'plaster',plaster);
@@ -959,6 +978,36 @@ export function buildArchitecture(scene,heightAt){
     for(const q of sides)box('gold',gold,.52*s,.52*q-.058,.776,.119,.118,.059);
   }
   flush('Canvas');
+  // Match the roofs and footprint of the street and skyline models. The
+  // latter leave out the hundreds of small timbers and fittings per house.
+  parent=scene;
+  borough=true;
+  const districts=[];
+  const light=(x,y,z,power,radius,halo)=>nightLights.source(world([x,y,z]),power,radius,halo);
+  const kit={place,box,beam,panel,face,round,shade,lantern,world,light,lamp,
+    lancet,window,gable,flag,detail:true,
+    house:(w,d,tall,inn,style)=>{seed=style.seed;cottage(w,d,tall,inn,style);}};
+  riverCourt(kit);
+  flush('Fountain court');
+  beacons(kit,heightAt);
+  flush('Channel markers');
+  function district(site,isBridge){
+    const models=[];
+    for(const detail of [true,false]){
+      parent=new THREE.Group();
+      parent.name=site.name+(detail?' · street level':' · skyline');
+      scene.add(parent);
+      kit.detail=detail;
+      seed=site.seed;
+      place(site.x,site.y||0,site.z,site.yaw||0,()=>isBridge?crossing(kit,site):settlement(kit,site));
+      flush(site.name);
+      models.push(parent);
+    }
+    districts.push({models,site,isBridge,close:false});
+  }
+  for(const site of towns)district(site,false);
+  for(const span of bridges)district(span,true);
+  parent=scene;borough=false;
   // Thin drifting smoke. One point batch serves all of the hearths.
   const wispsPerStack=14,points=chimneys.length*wispsPerStack;
   const smokeGeo=new THREE.BufferGeometry();
@@ -991,7 +1040,16 @@ export function buildArchitecture(scene,heightAt){
   }
   for(const k of ['stone','paving','wood','plaster','slate','tile','gold','cloth'])lightField(materials[k]);
   const lampsUpdate=nightLights.finish();
-  function update(timeSeconds,night=0){
+  function update(timeSeconds,night=0,camera,quality=1){
+    const pos=camera?.position;
+    if(pos)for(const d of districts){
+      const {models,site,isBridge}=d;
+      const radius=isBridge?site.length*.5:38;
+      const distance=Math.hypot(pos.x-site.x,pos.z-site.z,pos.y-(site.y||5))-radius;
+      d.close=distance<[142,219,275][quality]+(d.close?12:0);
+      models[0].visible=d.close;
+      models[1].visible=!d.close;
+    }
     afterDark.value=night;
     lampsUpdate(timeSeconds,night);
     materials.glow.emissiveIntensity=THREE.MathUtils.lerp(.85,4.8+.087*sin(timeSeconds*9.13),night);

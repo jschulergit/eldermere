@@ -11,6 +11,25 @@ field.minFilter=field.magFilter=T.LinearFilter;
 field.needsUpdate=true;
 export const afterDark={value:0};
 
+// Sparse outdoor pools across the outlying towns. A two-metre texel holds
+// warmth and the local lamp elevation, so rooftops stay dark above the stalls.
+const width=1280,outer=new Uint8Array(width*width*2);
+const villageLight=new T.DataTexture(outer,width,width,T.RGFormat);
+villageLight.minFilter=villageLight.magFilter=T.LinearFilter;
+villageLight.needsUpdate=true;
+function countryLamp(x,y,z,power,radius){
+  const u=x*.5+639.5,v=z*.5+639.5,r=radius*.5;
+  for(let j=Math.max(0,Math.floor(v-r));j<=Math.min(width-1,v+r);j++)
+  for(let i=Math.max(0,Math.floor(u-r));i<=Math.min(width-1,u+r);i++){
+    const t=((i-u)**2+(j-v)**2)/(r*r);
+    if(t>=1)continue;
+    const k=(i+j*width)*2,energy=power*(1-t)**2/(1+10*t),old=(outer[k]/127.5)**2;
+    outer[k+1]=Math.min(255,Math.round((outer[k+1]*old+y*2*energy)/(old+energy)));
+    outer[k]=Math.min(255,Math.round(127.5*Math.sqrt(old+energy)));
+  }
+  villageLight.needsUpdate=true;
+}
+
 export function lightField(mat){
   const original=mat.onBeforeCompile;
   const key=mat.customProgramCacheKey();
@@ -18,14 +37,20 @@ export function lightField(mat){
   mat.onBeforeCompile=function(shader,renderer){
     original.call(this,shader,renderer);
     shader.uniforms.townLight={value:field};
+    shader.uniforms.villageLight={value:villageLight};
     shader.uniforms.townNight=afterDark;
-    shader.fragmentShader='uniform highp sampler3D townLight; uniform float townNight;\n'+shader.fragmentShader
+    shader.fragmentShader='uniform highp sampler3D townLight; uniform sampler2D villageLight; uniform float townNight;\n'+shader.fragmentShader
       .replace('#include <opaque_fragment>',`
         if(townNight>0.){
           vec3 worldPt=(vec4(-vViewPosition,0.)*viewMatrix).xyz+cameraPosition;
           vec3 at=(worldPt+vec3(180.,2.,155.))/vec3(372.,112.5,288.);
-          if(all(greaterThan(at,vec3(0.)))&&all(lessThan(at,vec3(1.)))){
-            float f=texture(townLight,at).r;
+          float f;
+          if(all(greaterThan(at,vec3(0.)))&&all(lessThan(at,vec3(1.)))) f=texture(townLight,at).r;
+          else{
+            vec2 rural=texture(villageLight,worldPt.xz/2560.+.5).rg;
+            f=rural.r*(1.-smoothstep(2.5,8.,abs(worldPt.y-rural.g*127.5)));
+          }
+          if(f>0.){
             float energy=4.*f*f;
             float wrap=.86+.22*dot(normal,viewMatrix[1].xyz);
             outgoingLight+=diffuseColor.rgb*vec3(1.,.397,.108)*energy*wrap*townNight;
@@ -41,6 +66,9 @@ export function lamps(scene){
     if(halo>0){
       coords.push(x,y,z);
       sizes.push(halo);
+    }
+    if(x<-180||x>192||z<-155||z>133){
+      countryLamp(x,y,z,power,radius);return;
     }
     const X=(x+180)/1.5-.5,Y=(y+2)/1.25-.5,Z=(z+155)/1.5-.5;
     const n=Math.ceil(radius/1.25)+1;

@@ -1,6 +1,6 @@
 # Eldermere
 
-Fly over a medieval island in a desktop browser. Follow the river from the harbour to the hilltop keep, explore the Priory and Great Hall, or watch the village light up at dusk.
+Fly over a medieval archipelago in a desktop browser. Follow the merchant roads through 17 towns, cross 15 bridges, explore the Priory and Great Hall, or watch the harbours light up at dusk.
 
 ![Sunset over the river and hilltop keep at Crown Vale](Sunset.jpg)
 
@@ -15,6 +15,16 @@ node server.mjs 4196
 ```
 
 Open [Eldermere](http://127.0.0.1:4196/) or [start with the automatic day and night cycle](http://127.0.0.1:4196/?auto). On Windows, you can also double-click **Launch Eldermere.cmd**.
+
+## A market day in Eldermere
+
+Visit [Redford square](http://127.0.0.1:4196/#redford), [Little Wick's sheep pen](http://127.0.0.1:4196/?yard#littlewick) or the [arches at Longwater](http://127.0.0.1:4196/?above#longwater). Press **M** to choose **Towns** or **Bridges**. Pick a camera angle and a numbered pin, then use the arrows beside the location name to visit the next stop. The [guide to the merchant roads](Guide.md#merchant-roads) includes more routes.
+
+![Villagers gathered at the well in Redford](MarketDay.jpg)
+
+| [Longwater](Longwater.jpg) | [Little Wick farmyard](WickFarm.jpg) | [Little Wick at night](MarketNight.jpg) |
+| --- | --- | --- |
+| ![Stone arches across the southern inlet](Longwater.jpg) | ![Sheep beside the sea](WickFarm.jpg) | ![Lanterns around the market well](MarketNight.jpg) |
 
 ## Take a flight
 

@@ -1,5 +1,6 @@
 import * as T from 'three';
 import {lightField} from './lamps.js';
+import {towns} from './routes.js';
 
 const N=2049, STEP=1.25, R=1280, C=128, COUNT=16;
 const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
@@ -22,8 +23,35 @@ function pixels(tex){
   let buf=ctx.getImageData(0,0,N,N).data;c.width=c.height=1;return buf;
 }
 export async function landData(){
-  const [raw,biomes,cover,seeds]=await Promise.all([loadBytes('isle.bin'),texture('biomes.png',false),texture('cover.png',false),loadBytes('trees.bin')]);
-  const h=new Uint16Array(raw),trees=[],b=pixels(biomes),m=pixels(cover);
+  const [raw,biomes,baseCover,seeds,lanes]=await Promise.all([loadBytes('isle.bin'),texture('biomes.png',false),texture('cover.png',false),loadBytes('trees.bin'),texture('lanes.png',false)]);
+  const h=new Uint16Array(raw),trees=[],b=pixels(biomes),m=pixels(baseCover),survey=pixels(lanes);
+  // The two low channels hold a 16-bit elevation override in isle.bin units.
+  // Grade the ground before sampling trees, the coastline, shadows or water.
+  // The red channel records distance across the lane, with 1 for clearance
+  // only and 2 for a town or bridge footprint. Preserve the original trails.
+  for(let i=0,k=0;i<h.length;i++,k+=4){
+    const bed=survey[k+1]*256+survey[k+2],road=survey[k];
+    if(bed)h[i]=bed;
+    m[k+3]=road;
+    if(road>=2){
+      m[k]=road===2?0:m[k]*(1-T.MathUtils.smoothstep(road,64,116));
+      m[k+1]=0;
+      b[k+1]*=.2;b[k+2]=Math.max(223,b[k+2]);
+    }
+  }
+  // Keep grass out of paved courts and doorways, including the narrow
+  // bands between multiple intersecting cart tracks.
+  for(const {x,z,size} of towns){
+    const r=size==='small'?20:26;
+    for(let j=Math.floor((z-r)*.8+1024);j<=Math.ceil((z+r)*.8+1024);j++)
+    for(let i=Math.floor((x-r)*.8+1024);i<=Math.ceil((x+r)*.8+1024);i++)m[4*(i+N*j)]=0;
+  }
+  const painted=document.createElement('canvas');painted.width=painted.height=N;
+  painted.getContext('2d').putImageData(new ImageData(b,N,N),0,0);
+  biomes.image=painted;biomes.needsUpdate=true;
+  const cover=new T.DataTexture(new Uint8Array(m.buffer),N,N);
+  cover.generateMipmaps=true;cover.magFilter=T.LinearFilter;cover.minFilter=T.LinearMipmapLinearFilter;cover.needsUpdate=true;
+  baseCover.dispose();lanes.dispose();
   function heightAt(x,z){
     let u=x*.8+1024,v=z*.8+1024;
     if(u<0||v<0||u>=2048||v>=2048)return -38;
@@ -38,11 +66,15 @@ export async function landData(){
   const data=new Float32Array(seeds),types=['pine','oak','gold'];
   for(let i=0;i<data.length;i+=5){
     const x=data[i],z=data[i+1];
+    if(m[4*((x*.8+1024.5|0)+N*(z*.8+1024.5|0))+3])continue;
     trees.push({x,z,y:heightAt(x,z),h:data[i+2],type:types[data[i+3]],seed:data[i+4]});
   }
   const heightMap=new T.DataTexture(Float32Array.from(h,n=>n/128-64),N,N,T.RedFormat,T.FloatType);
   heightMap.magFilter=heightMap.minFilter=T.NearestFilter;heightMap.needsUpdate=true;
-  const trailAt=(x,z)=>m[4*((x*.8+1024.5|0)+N*(z*.8+1024.5|0))+2]/255;
+  const trailAt=(x,z)=>{
+    const k=4*((x*.8+1024.5|0)+N*(z*.8+1024.5|0));
+    return m[k+3]?1:m[k+2]/255;
+  };
   return {h,biomes,cover,trees,surfaceAt,heightAt,heightMap,trailAt};
 }
 // The coastline is independent of distance. Mixed cells keep the same
@@ -173,7 +205,7 @@ const geoMix=`
  vec3 N=normalize(geoN);
  vec2 tileUV=(geoP.xz*.8+1024.5)/2049.;
  vec3 bi=texture2D(biomeAtlas,tileUV).rgb;
- vec3 cv=texture2D(coverAtlas,tileUV).rgb;
+ vec4 cv=texture2D(coverAtlas,tileUV);
  vec3 weight=pow(abs(N),vec3(5.));weight/=dot(weight,vec3(1.));
  vec2 gp=geoP.xz;float vdist=length(geoP-cameraPosition);
  vec2 um=gp*.062+sin(gp.yx*.11)*.038;
@@ -184,6 +216,8 @@ const geoMix=`
  float stone=smoothstep(.05,.94,bi.g+contrast*1.24);
  float sand=1.-smoothstep(.35,2.58,geoP.y+contrast*3.);
  float path=smoothstep(.07,.85,cv.b+contrast*.84);
+ float road=smoothstep(.29,.53,cv.a+contrast*.36);
+ path=max(path,road);
  vec3 leaf=mix(vec3(.28,.37,.165),vec3(.475,.515,.197),min(tint*2.,1.));
  leaf=mix(leaf,vec3(.72,.585,.265),max(tint*2.-1.,0.));
  leaf*=clamp((fine.g*1.09+broad.g*.90+.093),.5,1.6);
@@ -200,11 +234,18 @@ const geoMix=`
  cliff=mix(cliff,vec3(.93,.945,1.)*(.81+.4*gravel.g),snow);
  vec3 beach=(gravel*vec3(1.,1.,.91)+coast*.66)*mix(.6,1.19,smoothstep(.06,1.14,geoP.y));
  vec3 trail=(gravel*vec3(1.26,1.14,.94)+broad*.25);
+ // A broken grass crown between wheel ruts, compacted stone and pale dust.
+ float edge=abs(cv.a-.786+.027*(fine.g-.41));
+ float rut=(1.-smoothstep(.017,.072,edge))*road;
+ float crown=smoothstep(.865,.98,cv.a)*smoothstep(.41,.64,broad.g);
+ vec3 travel=gravel*vec3(1.39,1.15,.89)+vec3(.084,.064,.04)+contrast*.19;
+ travel=mix(travel,leaf,.45*crown)*(1.-.185*rut);
+ trail=mix(trail,travel,road);
  vec3 albedo=mix(mix(mix(leaf,beach,sand),cliff,stone),trail,path);
  vec2 bn=texture2D(tile1,gp*.37).xy-.5;
  vec2 pn=texture2D(tile5,gp*.24).xy-.5;
  vec2 rn=texture2D(tile7,um).xy-.5;
- vec2 nn=mix(bn*.52+rn*.6,pn*.85,max(sand,path));
+ vec2 nn=mix(bn*.52+rn*.6,pn*(.85-.29*rut),max(sand,path));
  vec3 detail=mix(vec3(nn.x,0.,-nn.y),triN(tile3,geoP*.081,weight)*1.65+triN(tile9,uplift*vec3(.014,.031,.014),weight)+triN(tile3,geoP*.008,weight)*.88,stone*(1.-path));
  // Fine grit and leaf litter use different texel scales from the broad
  // strata. Fade only their high frequencies, so they cannot swim at range.

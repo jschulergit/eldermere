@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {towns} from './routes.js';
 
 // Test the actual attachment pair, not the vendor string or the canvas
 // depth. Offscreen depth formats are independent of the default framebuffer.
@@ -44,7 +45,8 @@ export function setDepthMode(camera,reversed){
 export function cameraRange(camera,land){
   const p=camera.position;
   const altitude=Math.max(0,p.y-Math.max(0,land.heightAt(p.x,p.z)));
-  const town=Math.max(Math.abs(p.x+112)-72,Math.abs(p.z-56)-62,p.y-40);
+  let town=Math.max(Math.abs(p.x+112)-72,Math.abs(p.z-56)-62,p.y-40);
+  for(const t of towns)town=Math.min(town,Math.max(Math.abs(p.x-t.x)-32,Math.abs(p.z-t.z)-32,p.y-t.y-29));
   const castle=Math.max(Math.hypot(p.x+135,p.z+105)-53,p.y-117);
   const mill=Math.max(Math.hypot(p.x-170,p.z+23)-17,p.y-60);
   const tower=Math.max(Math.hypot(p.x-310,p.z-145)-15,p.y-89);

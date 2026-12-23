@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {townStops,bridgeStops,merchantMap,overBridge,visitView} from './atlas.js';
 const V=T.Vector3,el=id=>document.getElementById(id),clamp=T.MathUtils.clamp;
 const landmarks=[
   ['Crown Vale',[69,81,261],[-18,46,-32],[.535,.675]],
@@ -30,7 +31,7 @@ const village=[
   ['Grape Walk',[-121.27,6.47,45.74],[-121.27,6.95,33],null,'grapes'],
   ['Priory Roses',[-153.37,6.62,45.43],[-153.68,8.73,35.6],null,'rosarium']
 ];
-const spots=[...landmarks,...flora,...village];
+const places=[...landmarks,...flora,...village],spots=[...places,...townStops,...bridgeStops];
 const route=[
 [69,81,261,-18,46,-32],[32,57,231,-65,33,-22],[-4,33,172,-49,22,-13],[5,21,106,-36,16,-50],[-5,20,29,-91,36,-97],[-12,47,-46,-130,68,-96],[-51,76,-129,-130,78,-117],[-101,90,-201,-124,70,-89],[-208,127,-213,-25,42,-109],[-278,154,-301,62,61,-334],[-218,129,-443,11,37,-491],[-69,49,-478,168,36,-390],[62,28,-406,118,35,-244],[112,47,-285,156,58,-101],[185,101,-151,166,54,-3],[243,79,-39,146,34,17],[252,76,51,102,26,11],[196,71,136,34,22,51],[113,65,205,-41,32,27]
 ];
@@ -51,7 +52,8 @@ export function pilot(canvas,camera,land,refresh,time){
   function name(){
     const overKeep=at*route.length>=4&&at*route.length<9;
     el('place').textContent=free?'Free flight':overKeep?'High Keep':spots[index][0];
-    el('eyebrow').textContent=tour?'Guided flight':at?'Flight paused':free?'Eldermere':(index===6||index===7?'Interior':'Viewpoint')+'  ·  '+String(index+1).padStart(2,'0')+' / '+spots.length;
+    const group=collection(),label=group===townStops?el('townAngle').selectedOptions[0].text:group===bridgeStops?el('bridgeAngle').selectedOptions[0].text:index===6||index===7?'Interior':'Viewpoint';
+    el('eyebrow').textContent=tour?'Guided flight':at?'Flight paused':free?'Eldermere':label+'  ·  '+String(group.indexOf(spots[index])+1).padStart(2,'0')+' / '+group.length;
   }
   function setTour(active){
     tour=active;velocity.setScalar(0);name();
@@ -63,10 +65,17 @@ export function pilot(canvas,camera,land,refresh,time){
     at=0;
     if(!free){free=true;name();}
   }
+  function collection(){
+    return townStops.includes(spots[index])?townStops:bridgeStops.includes(spots[index])?bridgeStops:places;
+  }
+  function adjacent(delta){
+    const group=collection(),i=group.indexOf(spots[index]);
+    jump(spots.indexOf(group[(i+group.length+delta)%group.length]));
+  }
   function jump(n){
     index=(n+spots.length)%spots.length;
     free=false;at=0;setTour(false);
-    const [,p,focus]=spots[index];
+    const [p,focus]=visitView(spots[index]);
     camera.position.fromArray(p);
     if(!p[1])camera.position.y=land.heightAt(p[0],p[2])+1.9;
     // Face east from beneath the old oak when visiting the meadow at dawn.
@@ -85,6 +94,7 @@ export function pilot(canvas,camera,land,refresh,time){
     keys.clear();drag=false;velocity.setScalar(0);
     for(const s of panel.querySelectorAll('section'))s.hidden=s.id!==section;
     if(section==='atlas'){
+      showLayer(spots[index]);
       const x=clamp(camera.position.x/2560+.5,.01,.99),y=clamp(camera.position.z/2560+.5,.01,.99);
       el('here').style.cssText='left:'+x*100+'%;top:'+y*100+'%;transform:translate(-50%,-50%) rotate('+heading+'deg)';
     }
@@ -99,11 +109,13 @@ export function pilot(canvas,camera,land,refresh,time){
   el('fullscreen').onclick=fullscreen;
   el('timeToggle').onclick=()=>note(time.toggleTime());
   el('cycleToggle').onclick=()=>note(time.toggleAuto());
-  el('tour').onclick=fly;el('prev').onclick=()=>jump(index-1);el('next').onclick=()=>jump(index+1);
-  spots.forEach(([title,p,f,xy,slug],i)=>{
+  el('tour').onclick=fly;el('prev').onclick=()=>adjacent(-1);el('next').onclick=()=>adjacent(1);
+  const showLayer=merchantMap(spot=>{jump(spots.indexOf(spot));close();});
+  places.forEach(([title,p,f,xy,slug],i)=>{
     const b=document.createElement('button');
     b.textContent=xy||slug?title:((i+1)%10)+'  ·  '+title;
     if(xy){
+      b.className='landmark';
       b.style.left=100*xy[0]+'%';b.style.top=100*xy[1]+'%';
       const x=500+p[0]*1000/2560,y=500+p[2]*1000/2560;
       el('pins').insertAdjacentHTML('beforeend','<line x1="'+x+'" y1="'+y+'" x2="'+xy[0]*1000+'" y2="'+xy[1]*1000+'"/><circle cx="'+x+'" cy="'+y+'" r="6.5"/>');
@@ -203,7 +215,7 @@ export function pilot(canvas,camera,land,refresh,time){
       if(nave<=0)floor=Math.max(floor,6.57+.5*T.MathUtils.smoothstep(21-p.z,0,1.5));
       if(hall<=0)floor=Math.max(floor,52.38+.54*T.MathUtils.smoothstep(-107-p.z,0,1.5));
       if(Math.abs(p.z-53)<4.8&&p.x>-49&&p.x<47&&p.y>4.5)floor=Math.max(floor,7.42-.0005*p.x*p.x);
-      p.y=clamp(p.y,floor,2470);
+      p.y=clamp(p.y,overBridge(p,floor),2470);
     }
     heading=T.MathUtils.euclideanModulo(-camera.rotation.y*180/Math.PI+180,360)-180;
     el('ruler').style.transform='translate3d('+(-heading*2.8).toFixed(2)+'px,0,0)';

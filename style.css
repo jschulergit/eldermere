@@ -95,6 +95,29 @@ dialog:has(#atlas:not([hidden])){width:min(990px,calc(94vh + 184px),94vw);paddin
 #pins circle{fill:#1d312f;stroke-width:3}
 #chart button{position:absolute;transform:translate(-50%,-50%);font-size:12px;background:#122627dc;color:var(--gold);border-radius:20px;padding:4px 9px;border:1px solid #efd49a8a;white-space:nowrap}
 #chart button:hover{background:#5e5337}
+#atlas{position:relative}
+.mapTabs{display:flex;position:absolute;right:44px;top:0;gap:3px;padding:3px;border:1px solid #ebdca434;border-radius:10px;background:#0c1b1b88}
+.mapTabs button{padding:7px 15px;border-radius:7px;font-size:13px;border:0;background:transparent;color:var(--ivory);font-weight:500}
+.mapTabs [aria-pressed=true]{color:#172626;background:var(--gold)}
+#merchant{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;display:none;stroke:#fed388;stroke-linecap:round;stroke-linejoin:round;fill:none;stroke-width:8;filter:drop-shadow(0 1px 1px #052321)}
+#merchant line{stroke:#ebfaff;stroke-width:12}
+#atlas[data-layer=towns] #merchant,#atlas[data-layer=bridges] #merchant{display:block}
+#atlas[data-layer=towns] #pins,#atlas[data-layer=bridges] #pins,#atlas[data-layer=towns] #chart .landmark,#atlas[data-layer=bridges] #chart .landmark{display:none}
+#chart .routePin{height:20px;width:20px;font-size:10.5px;padding:0;color:#182927;background:#ffdf9d;border:1px solid #fffbda;box-shadow:0 1px 5px #02121299;font-weight:650}
+#chart .routePin.crossing{background:#c2e4e9}
+#chart .routePin[hidden],.mapViews[hidden]{display:none}
+#chart .routePin:hover,#chart .routePin.hot{background:#fff9df;outline:3px solid #ffaf48;z-index:3}
+.waypoints{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.waypoints button{display:flex;align-items:center;justify-content:flex-start;gap:6px;text-align:left}
+.waypoints button.hot,.waypoints button:hover{background:#ffdf9d20;border-color:#ffdf9d}
+.waypoints small{color:var(--gold);min-width:20px;text-align:center;font-size:11px;font-weight:600}
+#bridges small{color:#c2e4e9}
+#atlas[data-layer=towns] #here,#atlas[data-layer=bridges] #here{opacity:.68;z-index:0}
+#chart .routePin{z-index:1}
+.mapViews label{border:0;padding:0 0 10px}
+.mapViews select{min-width:147px}
+#towns .waypoints button,#bridges .waypoints button{min-height:clamp(28px,4.5vh,42px)}
+@media(max-width:650px){.mapTabs{position:static;width:fit-content;margin-bottom:10px}.mapTabs button{padding:7px 11px}#chart .routePin{height:16px;width:16px;font-size:9px}}
 #here{position:absolute;pointer-events:none;width:16px;height:19px;clip-path:polygon(50% 0,100% 100%,50% 78%,0 100%);background:white;z-index:2}
 .mapLayout{display:grid;grid-template-columns:1fr 267px;gap:23px;align-items:center}
 .mapViews .label{margin:0 0 10px}

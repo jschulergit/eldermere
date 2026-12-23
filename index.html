@@ -55,13 +55,22 @@
 </div>
 <dialog id="panel">
 <button id="close" class="orb" aria-label="Close"><svg><use href="#cross"/></svg></button>
-<section id="atlas" hidden><h2>Island map</h2><p>Select a viewpoint or click anywhere on the map to fly there.</p>
+<section id="atlas" hidden><h2>Island map</h2>
+<div class="mapTabs" role="group" aria-label="Map layers"><button data-layer="places" aria-pressed="true">Places</button><button data-layer="towns" aria-pressed="false">Towns</button><button data-layer="bridges" aria-pressed="false">Bridges</button></div>
+<p id="mapHint">Select a viewpoint or click anywhere on the map to fly there.</p>
 <div class="mapLayout">
-<div id="chart"><img src="./assets/chart.jpg" alt="Shaded relief of Eldermere"><svg id="pins" viewBox="0 0 1000 1000" aria-hidden="true"></svg><div id="here"></div></div>
-<div class="mapViews">
+<div id="chart"><img src="./assets/chart.jpg" alt="Shaded relief of Eldermere"><svg id="merchant" viewBox="-1280 -1280 2560 2560" aria-hidden="true"></svg><svg id="pins" viewBox="0 0 1000 1000" aria-hidden="true"></svg><div id="here"></div></div>
+<div class="mapViews" id="places">
 <div class="label" id="closeTitle">Ground level</div><div id="closeups" aria-labelledby="closeTitle"></div>
 <div class="label" id="floraTitle">Flora</div><div id="plantViews" aria-labelledby="floraTitle"></div>
 <div class="label" id="villageTitle">Village</div><div id="villageViews" aria-labelledby="villageTitle"></div>
+</div>
+<div class="mapViews" id="towns" hidden>
+<label><span>Town view</span><select id="townAngle"><option value="square">Market square</option><option value="yard">Farmyard</option><option value="above">Overlook</option></select></label>
+<div id="townViews" class="waypoints"></div></div>
+<div class="mapViews" id="bridges" hidden>
+<label><span>Bridge view</span><select id="bridgeAngle"><option value="deck">Crossing</option><option value="above">Overlook</option></select></label>
+<div id="bridgeViews" class="waypoints"></div>
 </div></div></section>
 <section id="options" hidden><h2>Scene settings</h2><p><span id="readout"></span><br><span id="depthMode"></span></p>
 <label>Lighting<select id="sunlight"><option value="4">Sunrise</option><option value="6">Morning dew</option><option value="2">High noon</option><option value="0" selected>Afternoon</option><option value="1">Golden hour</option><option value="5">Sunset</option><option value="3">Night</option><option value="custom" disabled>Custom</option></select></label>
@@ -74,7 +83,7 @@
 <label>Graphics<select id="quality"><option value="auto" selected>Auto</option><option value="2">Ultra</option><option value="1">High</option><option value="0">Performance</option></select></label>
 <label>Field of view <output id="fovValue">58°</output><input type="range" id="fov" min="30" max="90" value="58"></label>
 <label>Flight speed <output id="speedValue">24 m/s</output><input type="range" id="speed" min="3" max="90" value="24"></label>
-<label>Animated wind and water<input type="checkbox" id="animate" checked></label>
+<label>Animate wind, water and townsfolk<input type="checkbox" id="animate" checked></label>
 <label>Show flight tips<input type="checkbox" id="tipsToggle" checked></label>
 <button class="textbtn" id="reset">Restore defaults</button></section>
 <section id="controls" hidden><h2>Flight controls</h2><p>Explore freely. The camera stays above the land and sea.</p>
