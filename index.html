@@ -40,7 +40,7 @@
 </header>
 <footer>
 <div class="spot">
-<div class="label" id="eyebrow">Viewpoint &nbsp; 01 / 10</div>
+<div class="label" id="eyebrow">Viewpoint</div>
 <div class="title"><h1 id="place">Crown Vale</h1>
 <button class="orb" id="prev" title="Previous viewpoint" aria-label="Previous viewpoint"><svg><use href="#arrow"/></svg></button>
 <button class="orb" id="next" title="Next viewpoint" aria-label="Next viewpoint"><svg><use href="#arrow"/></svg></button></div>
@@ -55,9 +55,16 @@
 </div>
 <dialog id="panel">
 <button id="close" class="orb" aria-label="Close"><svg><use href="#cross"/></svg></button>
-<section id="atlas" hidden><h2>Island map</h2><p>Select a landmark or click anywhere to fly there.</p><div id="chart"><img src="./assets/chart.jpg" alt="Shaded relief of Eldermere"><svg id="pins" viewBox="0 0 1000 1000" aria-hidden="true"></svg><div id="here"></div></div><div id="closeups" aria-label="Ground-level views"></div></section>
+<section id="atlas" hidden><h2>Island map</h2><p>Select a viewpoint or click anywhere on the map to fly there.</p>
+<div class="mapLayout">
+<div id="chart"><img src="./assets/chart.jpg" alt="Shaded relief of Eldermere"><svg id="pins" viewBox="0 0 1000 1000" aria-hidden="true"></svg><div id="here"></div></div>
+<div class="mapViews">
+<div class="label" id="closeTitle">Ground level</div><div id="closeups" aria-labelledby="closeTitle"></div>
+<div class="label" id="floraTitle">Flora</div><div id="plantViews" aria-labelledby="floraTitle"></div>
+<div class="label" id="villageTitle">Village</div><div id="villageViews" aria-labelledby="villageTitle"></div>
+</div></div></section>
 <section id="options" hidden><h2>Scene settings</h2><p><span id="readout"></span><br><span id="depthMode"></span></p>
-<label>Lighting<select id="sunlight"><option value="4">Sunrise</option><option value="2">High noon</option><option value="0" selected>Afternoon</option><option value="1">Golden hour</option><option value="5">Sunset</option><option value="3">Night</option><option value="custom" disabled>Custom</option></select></label>
+<label>Lighting<select id="sunlight"><option value="4">Sunrise</option><option value="6">Morning dew</option><option value="2">High noon</option><option value="0" selected>Afternoon</option><option value="1">Golden hour</option><option value="5">Sunset</option><option value="3">Night</option><option value="custom" disabled>Custom</option></select></label>
 <div class="daydial">
 <label for="timeOfDay">Time of day <span id="timeReadout">15:00</span></label>
 <input type="range" id="timeOfDay" min="0" max="1439" step="1" value="900" aria-valuetext="15:00">

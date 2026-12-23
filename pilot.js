@@ -1,6 +1,6 @@
 import * as T from 'three';
 const V=T.Vector3,el=id=>document.getElementById(id),clamp=T.MathUtils.clamp;
-const spots=[
+const landmarks=[
   ['Crown Vale',[69,81,261],[-18,46,-32],[.535,.675]],
   ['Stonebridge',[22,8.7,52],[-106,31,3],[.351,.534]],
   ['Millfields',[138,0,16],[179,36,-27],[.65,.435]],
@@ -12,6 +12,25 @@ const spots=[
   ['River Landing',[-7,1.9,107],[-6,1,23]],
   ['Oak Grove',[118.94,28.22,8.39],[120.86,28.55,6.02]]
 ];
+const flora=[
+  ['Wildflowers',[136,27.74,15],[170,33,-23],null,'flowers'],
+  ['Lily Bank',[-8.83,.99,104.1],[-14.11,.32,99.8],null,'lilies'],
+  ['Rose Walk',[-142.35,6.68,39.53],[-142.35,6.41,24],null,'roses'],
+  ['Orchard',[-143,7.18,91.42],[-149,7.5,83],null,'orchard'],
+  ['Fallen Oak',[117.8,27.64,8.78],[116.9,27.11,6.26],null,'woodland'],
+  ['Ivy Tower',[320,53.6,161],[312,57,145],null,'ivy'],
+  ['Heather Ridge',[309,76.6,-390],[-135,32,-105],null,'heather'],
+  ['Thrift Point',[198,8.86,918],[176,4,931],null,'coast']
+];
+const village=[
+  ['Stone Lane',[-115.3,6.28,40.08],[-118.8,6.03,34.25],null,'walls'],
+  ['Flower Boxes',[-86.93,6.53,24.32],[-85.04,6.59,21.47],null,'windows'],
+  ['Kitchen Beds',[-121.12,6.72,35.11],[-121.5,5.83,26],null,'vegetables'],
+  ['Grain Fields',[126.5,26.1,-23.75],[170,34.6,-23],null,'grain'],
+  ['Grape Walk',[-121.27,6.47,45.74],[-121.27,6.95,33],null,'grapes'],
+  ['Priory Roses',[-153.37,6.62,45.43],[-153.68,8.73,35.6],null,'rosarium']
+];
+const spots=[...landmarks,...flora,...village];
 const route=[
 [69,81,261,-18,46,-32],[32,57,231,-65,33,-22],[-4,33,172,-49,22,-13],[5,21,106,-36,16,-50],[-5,20,29,-91,36,-97],[-12,47,-46,-130,68,-96],[-51,76,-129,-130,78,-117],[-101,90,-201,-124,70,-89],[-208,127,-213,-25,42,-109],[-278,154,-301,62,61,-334],[-218,129,-443,11,37,-491],[-69,49,-478,168,36,-390],[62,28,-406,118,35,-244],[112,47,-285,156,58,-101],[185,101,-151,166,54,-3],[243,79,-39,146,34,17],[252,76,51,102,26,11],[196,71,136,34,22,51],[113,65,205,-41,32,27]
 ];
@@ -50,7 +69,12 @@ export function pilot(canvas,camera,land,refresh,time){
     const [,p,focus]=spots[index];
     camera.position.fromArray(p);
     if(!p[1])camera.position.y=land.heightAt(p[0],p[2])+1.9;
-    camera.lookAt(...focus);refresh();
+    // Face east from beneath the old oak when visiting the meadow at dawn.
+    if(spots[index][4]==='flowers' && time.sample()>=6 && time.sample()<10){
+      camera.position.set(116.82,land.heightAt(116.82,10.4)+1.23,10.4);
+      camera.lookAt(131,31,5.5);
+    }else camera.lookAt(...focus);
+    refresh();
   }
   const fly=()=>{
     if(!tour){free=false;if(!at){jump(0);}setTour(true);}
@@ -76,16 +100,17 @@ export function pilot(canvas,camera,land,refresh,time){
   el('timeToggle').onclick=()=>note(time.toggleTime());
   el('cycleToggle').onclick=()=>note(time.toggleAuto());
   el('tour').onclick=fly;el('prev').onclick=()=>jump(index-1);el('next').onclick=()=>jump(index+1);
-  spots.forEach(([title,p,f,xy],i)=>{
+  spots.forEach(([title,p,f,xy,slug],i)=>{
     const b=document.createElement('button');
-    b.textContent=xy?title:((i+1)%10)+'  ·  '+title;
+    b.textContent=xy||slug?title:((i+1)%10)+'  ·  '+title;
     if(xy){
       b.style.left=100*xy[0]+'%';b.style.top=100*xy[1]+'%';
       const x=500+p[0]*1000/2560,y=500+p[2]*1000/2560;
       el('pins').insertAdjacentHTML('beforeend','<line x1="'+x+'" y1="'+y+'" x2="'+xy[0]*1000+'" y2="'+xy[1]*1000+'"/><circle cx="'+x+'" cy="'+y+'" r="6.5"/>');
     }
     b.onclick=e=>{e.stopPropagation();jump(i);close();};
-    el(xy?'chart':'closeups').append(b);
+    const group=xy?'chart':!slug?'closeups':village.includes(spots[i])?'villageViews':'plantViews';
+    el(group).append(b);
   });
   el('chart').onclick=e=>{
     const b=e.currentTarget.getBoundingClientRect(),x=(e.clientX-b.left)/b.width*2560-1280,z=(e.clientY-b.top)/b.height*2560-1280;
@@ -139,8 +164,8 @@ export function pilot(canvas,camera,land,refresh,time){
     if(/^Digit[0-9]$/.test(e.code))jump((+e.code[5]||10)-1);
   });
   window.addEventListener('keyup',e=>keys.delete(e.code));
-  window.addEventListener('blur',()=>{drag=false;keys.clear();velocity.setScalar(0);});
-  const start=location.hash==='#grove'?9:0;
+  function clearInput(){drag=false;keys.clear();velocity.setScalar(0);}
+  const start=location.hash==='#grove'?9:Math.max(0,spots.findIndex(s=>s[4]&&s[4]===location.hash.slice(1)));
   jump(start);
   const key=k=>Number(keys.has(k));
   function step(dt){
@@ -184,5 +209,5 @@ export function pilot(canvas,camera,land,refresh,time){
     el('ruler').style.transform='translate3d('+(-heading*2.8).toFixed(2)+'px,0,0)';
   }
   // Exercise both close and landscape render paths before showing the scene.
-  return {step,alternate:()=>jump(start===9?0:9),restore:()=>jump(start)};
+  return {step,clearInput,alternate:()=>jump(start===9?0:9),restore:()=>jump(start)};
 }

@@ -1,10 +1,18 @@
 import * as T from 'three';
 import {landData,terrain} from './terrain.js';
+import {createEcology} from './ecology.js';
+import {updateFoliage} from './foliage.js';
 import {createSky,water} from './water.js';
 import {createForest} from './forest.js';
 import {buildArchitecture,villageTrees} from './architecture.js';
 import {createChurch} from './church.js';
 import {createMeadow} from './meadow.js';
+import {createWetlands} from './wetlands.js';
+import {createGrove} from './grove.js';
+import {createGardens} from './gardens.js';
+import {createRoses} from './roses.js';
+import {createPlanters} from './planters.js';
+import {createUnderwood,woodlandFloor} from './underwood.js';
 import {createWildlife} from './wildlife.js';
 import {pilot} from './pilot.js';
 import {createLighting,timeControls} from './daylight.js';
@@ -57,20 +65,27 @@ async function run(){
   const skyWait=createSky(scene,light);
   const land=await landData();
   await stage(24,'Growing the woodland');
+  const ecology=createEcology(land);
   for(const [i,t] of villageTrees().entries())land.trees.push({...t,y:land.heightAt(t.x,t.z),seed:(.13+i*.623)%1});
-  thickets(land);
+  thickets(land,ecology);
   const trees=createForest(scene,land.trees);
   const groundWait=terrain(scene,land);
   await stage(42,'Raising the keep');
   const keep=buildArchitecture(scene,land.heightAt);
   const church=createChurch(scene);
   const harbour=createHarbour(scene,land.heightAt,keep.wood);
-  const margins=fields(scene,land);
-  const meadow=createMeadow(scene,land.surfaceAt);
+  const margins=fields(scene,land,ecology);
+  const meadow=createMeadow(scene,woodlandFloor(land.surfaceAt),ecology);
   const wildlife=createWildlife(scene,land.surfaceAt);
   const [ground,sky]=await Promise.all([groundWait,skyWait,trees.ready,keep.ready,church.ready]);
   await stage(66,'Tracing the waterways');
   const rocks=createRocks(scene,land,ground);
+  const wetlands=createWetlands(scene,land,ground);
+  const grove=createGrove(scene,land);
+  const gardens=createGardens(scene,land);
+  const roses=createRoses(scene,land);
+  const planters=createPlanters(scene,land,keep);
+  const underwood=createUnderwood(scene,land,trees.oakBark);
   if(buffers.reversed){
     const seen=new Set();
     scene.traverse(o=>{
@@ -123,7 +138,12 @@ async function run(){
   const refresh=()=>{dirty=true;};
   const time=timeControls(refresh);
   const motion=pilot(canvas,camera,land,refresh,time);
-  window.addEventListener('resize',resize);
+  let rendering,resizePending=false;
+  const canRender=()=>!document.hidden&&document.hasFocus();
+  window.addEventListener('resize',()=>{
+    if(rendering)resize();
+    else resizePending=true;
+  });
   el('quality').onchange=setQuality;
   setQuality();
   const target=new V(),ahead=new V();
@@ -152,13 +172,21 @@ async function run(){
     motion.step(dt);
     cameraRange(camera,land);
     camera.updateMatrixWorld();
-    light.update(time.sample());
+    const hour=time.sample();
+    light.update(hour);
+    const reach=updateFoliage(camera,light,hour,clock,quality,dt);
     const {warmth,night}=light;
     updateSun();
     scene.fog.density=light.density*Math.min(1,285/Math.max(1,camera.position.y-88));
-    ground.update(camera,quality);trees.update(camera,clock,quality,night);
-    rocks.update(camera,quality);harbour.update(clock,night);margins.update(camera,clock);church.update(clock,camera,night);
-    meadow.update(camera,clock);keep.update(clock,night);wildlife.update(clock,night,camera);sky.update(clock,warmth,night);
+    ground.update(camera,quality);trees.update(camera,clock,quality,night,dt);
+    wetlands.update(camera);
+    grove.update(camera,trees.reach);
+    gardens.update(camera);
+    roses.update(camera);
+    planters.update(camera);
+    underwood.update(camera);
+    rocks.update(camera,quality);harbour.update(clock,night);margins.update(camera,reach);church.update(clock,camera,night);
+    meadow.update(camera,reach);keep.update(clock,night);wildlife.update(clock,night,camera);sky.update(clock,warmth,night);
     renderer.shadowMap.needsUpdate=dirty||total%[6,3,2][quality]===0;
     sea.update(renderer,camera,clock,warmth,quality,dirty,night);
     draw(clock,warmth,quality,night);
@@ -173,16 +201,41 @@ async function run(){
   }
   await stage(86,'Warming the light');
   motion.alternate();
-  frame(performance.now());
+  if(canRender())frame(performance.now());
   await stage(94,'Preparing the grove');
   motion.restore();
-  frame(performance.now());
+  if(canRender())frame(performance.now());
   if(shaderError)return;
   await stage(100,el('place').textContent);
   time.start();
-  prev=lastFps=performance.now();frames=0;holdUntil=prev+2800;
   const loading=el('loading');loading.style.opacity=0;loading.style.pointerEvents='none';
   setTimeout(()=>loading.remove(),750);
-  renderer.setAnimationLoop(frame);
+
+  // Stop scheduling WebGL work even when the window remains visible behind
+  // another app. Focus and visibility events often arrive in pairs.
+  function setRendering(active){
+    if(rendering===active)return;
+    rendering=active;
+    time.setSuspended(!active);
+    document.body.classList.toggle('suspended',!active);
+    if(!active){
+      renderer.setAnimationLoop(null);
+      motion.clearInput();
+      return;
+    }
+    if(resizePending){resize();resizePending=false;}
+    // Exclude the gap from flight, wind and adaptive quality measurements.
+    prev=lastFps=performance.now();
+    frames=slow=fast=0;holdUntil=prev+2800;dirty=true;
+    renderer.setAnimationLoop(frame);
+  }
+  const suspend=()=>setRendering(false);
+  const syncFocus=()=>setRendering(canRender());
+  window.addEventListener('blur',suspend);
+  window.addEventListener('focus',syncFocus);
+  document.addEventListener('visibilitychange',syncFocus);
+  window.addEventListener('pagehide',suspend);
+  window.addEventListener('pageshow',syncFocus);
+  syncFocus();
 }
 run();

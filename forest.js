@@ -3,6 +3,7 @@
 // World convention: metres, Y up. All tree anchors are terrain coordinates.
 import * as THREE from 'three';
 import {barkAndLeafNormals,barkLibrary} from './bark.js';
+import {windGLSL,lightGLSL,foliageUniforms} from './foliage.js';
 
 const MODEL_COUNT = 16;
 const base = new URL('./assets/arbor/', import.meta.url);
@@ -124,12 +125,19 @@ const beginFade = `
     return floor(1024.*fract(dot(root.xz,vec2(.39407,.121739))));
   }
 `;
+const rankMask = `
+  varying vec3 vArborCut;
+  uniform sampler2D arbMask;
+  float arbRank(vec2 pixel) {
+    float seed=floor(vArborCut.z+.5);
+    vec2 maskUV=(pixel+vec2(mod(seed,32.),floor(seed/32.)))/32.;
+    return (texture2D(arbMask,maskUV).r*255.+.5)/256.;
+  }
+`;
 const fadeTest = `
   #include <alphatest_fragment>
   if (vArborCut.x>.00001 || vArborCut.y<.99999) {
-    float seed=floor(vArborCut.z+.5);
-    vec2 maskUV=(gl_FragCoord.xy+vec2(mod(seed,32.),floor(seed/32.)))/32.;
-    float threshold=(texture2D(arbMask,maskUV).r*255.+.5)/256.;
+    float threshold=arbRank(gl_FragCoord.xy);
     if (threshold<vArborCut.x || threshold>=vArborCut.y) discard;
   }
 `;
@@ -182,25 +190,33 @@ const branchFade = `
   #ifdef ARBOR_HERO
     vArborTangent = vec4(mat3(modelViewMatrix)*mat3(instanceMatrix)*arbTangent.xyz, arbTangent.w);
   #endif
+  // Don't rasterize fully faded geometry retained in the CPU safety margin.
+  if (vArborCut.x>=vArborCut.y) transformed=vec3(0.);
 `;
 
 const branchMotion = `
   #include <begin_vertex>
   vec3 base = instanceMatrix[3].xyz;
   vec3 p = (instanceMatrix * vec4(position,1.)).xyz;
-  float wave = sin(dot(base.xz, vec2(.18,.063)) - arbTime * 1.65);
-  float gust = sin(dot(p.xz, vec2(.23,-.27)) - arbTime * 2.45);
+  #ifdef ARBOR_LIT
+    vArborRest=p;
+  #endif
+  // Sample one travelling front per bough, with a common centre of effort
+  // near the trunk. Shared endpoints move together, including in shadows.
+  vec2 wind = elderWind(mix(base,p,.32));
   float ripple = sin(dot(p, vec3(2.9,1.2,4.2)) - arbTime * 4.7);
   float leafFlex=max(flex,0.);
-  vArborFlutter = vec2(flex<0.?-1.:leafFlex * (1. - smoothstep(12.,46.,length(p-arbObserver))), ripple);
+  float flutter = (.27+.78*length(wind))*leafFlex;
+  vArborFlutter = vec2(flex<0.?-1.:flutter * (1. - smoothstep(12.,46.,length(p-arbObserver))), ripple);
   float tip = max(position.y,0.);
-  float drag = (.007 + .009 * wave) * tip * tip
-             + leafFlex * (.0048 * gust + .0027 * ripple);
-  // Convert the common wind vector back to this tree's local rotation.
-  vec2 wind = vec2(1.,.37);
-  transformed.xz += drag * vec2(dot(wind,instanceMatrix[0].xz),
-                                 dot(wind,instanceMatrix[2].xz)) / instanceMatrix[1].y;
-  transformed.y += leafFlex * (.0025 * gust + .0019 * ripple);
+  vec2 drift = (.017*tip*tip + .006*leafFlex)*wind
+             + .0031*flutter*ripple*vec2(.6,-.8);
+  // Convert a displacement measured in tree heights to the local axes,
+  // independent of each instance's horizontal scale and heading.
+  vec2 axis=instanceMatrix[0].xz;
+  transformed.xz += vec2(dot(drift,axis),dot(drift,instanceMatrix[2].xz))
+                    * (instanceMatrix[1].y/dot(axis,axis));
+  transformed.y += .0027*flutter*ripple-.0016*leafFlex*dot(wind,wind);
 `;
 
 // At eye level a leaf tip flickers faster than its supporting limb. Keep
@@ -227,14 +243,7 @@ const transmission = `
   #if NUM_DIR_LIGHTS > 0
     #ifdef ARBOR_LIT
       if(vArborFlutter.x>=0.){
-    #endif
-    float backLight = max(dot(-normalize(vViewPosition),directionalLights[0].direction),0.);
-    float scatter = .065 * pow(backLight,4.) * (1. - max(dot(normal,directionalLights[0].direction),0.)*.4);
-    #ifdef ARBOR_CLOSE
-      scatter+=.09*max(0.,-dot(normal,directionalLights[0].direction))+.048*pow(backLight,2.);
-    #endif
-    outgoingLight += scatter * diffuseColor.rgb * directionalLights[0].color * vec3(1.26,1.,.6);
-    #ifdef ARBOR_LIT
+        outgoingLight=elderLeafLight(outgoingLight,diffuseColor.rgb,normal*mat3(viewMatrix),vArborRest,.82,.46);
       }else{
         // Soft light returned by the meadow and the sky inside the crown.
         // This uses the bumped normal, so shaded bark retains its ridges.
@@ -243,6 +252,9 @@ const transmission = `
         vec3 bounce=mix(vec3(.142,.119,.067),vec3(.23,.265,.29),skyWeight);
         outgoingLight+=diffuseColor.rgb*bounce*(.84+.45*skyKey)*mix(vec3(1.),vec3(.061,.089,.166),arbNight);
       }
+    #else
+      vec3 billboardPoint=cameraPosition-vViewPosition*mat3(viewMatrix);
+      outgoingLight=elderLeafLight(outgoingLight,diffuseColor.rgb,normal*mat3(viewMatrix),billboardPoint,.59,0.);
     #endif
   #endif
   #include <opaque_fragment>
@@ -292,6 +304,12 @@ const canopyProjection = `
   transformed = vec3(0.,.5,0.)+1.3*(right*(corner.x*treeInfo.z)
                                  -up*(corner.y*mix(1.,treeInfo.z,topWeight)));
   if (altitudeFade<=0.) transformed=vec3(0.);
+  else {
+    // Distant crowns follow the same gust as the full model. From above
+    // most of the visible surface is the canopy rather than the trunk.
+    float tip=mix(clamp(transformed.y,0.,1.),.76,topWeight);
+    transformed.xz+=.017*tip*tip*elderWind(mix(root,center,.32));
+  }
 `;
 const canopyColour = `
   vec4 sampleA=texture2D(map,vMapUv);
@@ -303,6 +321,15 @@ const canopyColour = `
     sampleB.a*=1.-smoothstep(.463,.486,max(abs(vArborNext.x),abs(vArborNext.y)));
     float coverage=mix(sampleA.a,sampleB.a,vArborNext.z);
     secondWeight=sampleB.a*vArborNext.z/max(coverage,.0001);
+    // Where an opaque branch exists in only one elevation, interpolating
+    // alpha alone makes the entire branch switch at one angle. Stagger
+    // these pixels with a second, decorrelated rank of the same mask.
+    float contrast=abs(sampleA.a-sampleB.a);
+    if(contrast>.08 && vArborNext.z<1.){
+      float blend=smoothstep(0.,.11,min(vArborNext.z,1.-vArborNext.z));
+      float rank=arbRank(gl_FragCoord.yx+vec2(13.,7.));
+      coverage=clamp(coverage+blend*contrast*(alphaTest-rank),0.,1.);
+    }
     leafTexel=vec4(mix(sampleA.rgb,sampleB.rgb,secondWeight),coverage);
   }
   diffuseColor*=leafTexel;
@@ -329,17 +356,18 @@ function treeMaterials(tex,uniforms,level) {
   const depth=new THREE.MeshDepthMaterial({ ...common,depthPacking:THREE.RGBADepthPacking });
   for (const material of [lit,depth]) {
     const hero=(level===0||close) && material===lit;
-    material.customProgramCacheKey = () => 'arbor-v4-'+level;
+    material.customProgramCacheKey = () => 'arbor-v5-'+level;
     material.onBeforeCompile = shader => {
-      Object.assign(shader.uniforms,uniforms);
-      let vertex=beginFade;
-      let fragment='varying vec3 vArborCut; uniform sampler2D arbMask;\n';
+      Object.assign(shader.uniforms,uniforms,foliageUniforms);
+      let vertex=windGLSL+beginFade;
+      let fragment=rankMask;
+      if(material===lit)fragment+=lightGLSL;
       if (distant) {
         vertex+='attribute vec4 treeInfo;\n'+farVaryings;
         fragment+=farVaryings+'uniform sampler2D arborNormalMap;\n';
       } else {
         const shared='uniform float arbTime; varying vec2 vArborFlutter;\n'+
-          (close?'#define ARBOR_CLOSE\n':'')+(material===lit?'#define ARBOR_LIT\n':'');
+          (close?'#define ARBOR_CLOSE\n':'')+(material===lit?'#define ARBOR_LIT\nvarying vec3 vArborRest;\n':'');
         vertex+=shared+'attribute float flex; attribute vec2 arbBand; uniform vec4 barkSize;\n';
         fragment+=shared+'uniform float arbNight;\n';
         if(close&&hero){
@@ -385,6 +413,121 @@ function batch(scene, geo, mats, size, label) {
 
 const fract = n => n - Math.floor(n);
 
+const largestReach=1.32, pad=4.25, step=.02;
+const tileWidth=128, tile=x=>Math.floor(x/tileWidth);
+// Keep the midpoint of the cylinder for LOD, but measure bark detail from
+// the cylinder itself. The same dimensions appear in branchFade above.
+function stemRange(p){
+  return Math.min(p.near*.54,Math.max(12,Math.min(26,p.matrix.elements[5]*1.47)));
+}
+
+// Size every instance buffer for the densest possible camera tile at Ultra,
+// rather than reserving three matrix and colour slots for every island tree.
+// Bins are also used at runtime so moving the eye only visits local stands.
+function spatialIndex(plants,n){
+  const capacities=new Uint32Array(3*n),bins=new Map(),counts=new Map();
+  const key=(x,z)=>x+65536*z;
+  for(const p of plants){
+    const i=tile(p.x),j=tile(p.z),id=key(i,j);
+    let block=bins.get(id);
+    if(!block){
+      block={x:(i+.5)*tileWidth,z:(j+.5)*tileWidth,range:0,trees:[]};
+      bins.set(id,block);
+    }
+    // The hand-placed grove retains a lightweight 3D silhouette all the
+    // way to the horizon. A zero upper bound marks those exceptions.
+    block.range=Math.max(block.range,p.mid||Infinity);
+    block.trees.push(p);
+    const slot=3*p.variation;
+    if(!p.mid)capacities[slot+1]++;
+    const end=(p.mid||p.near)*largestReach*1.18+pad;
+    const near=p.near*largestReach*1.18+pad;
+    const tight=stemRange(p)*largestReach*1.18+pad;
+    for(let z=tile(p.z-end);z<=tile(p.z+end);z++){
+      const dz=Math.max(0,Math.abs((z+.5)*tileWidth-p.z)-.5*tileWidth);
+      for(let x=tile(p.x-end);x<=tile(p.x+end);x++){
+        const dx=Math.max(0,Math.abs((x+.5)*tileWidth-p.x)-.5*tileWidth);
+        const d2=dx*dx+dz*dz;
+        if(d2>end*end)continue;
+        const k=key(x,z);
+        let sums=counts.get(k);
+        if(!sums){sums=new Uint32Array(3*n);counts.set(k,sums);}
+        if(p.mid)capacities[slot+1]=Math.max(capacities[slot+1],++sums[slot+1]);
+        if(d2<=near*near)capacities[slot]=Math.max(capacities[slot],++sums[slot]);
+        if(d2<=tight*tight)capacities[slot+2]=Math.max(capacities[slot+2],++sums[slot+2]);
+      }
+    }
+  }
+  return {capacities,blocks:[...bins.values()]};
+}
+
+export function treeInstances(scene,species,plants){
+  const {capacities,blocks}=spatialIndex(plants,species.length);
+  const stands=species.map(({name,shapes,materials},k)=>shapes.map((g,level)=>{
+    const size=Math.max(1,capacities[3*k+level]);
+    const bands=new THREE.InstancedBufferAttribute(new Float32Array(2*size),2);
+    bands.setUsage(THREE.DynamicDrawUsage);
+    g.setAttribute('arbBand',bands);
+    const m=batch(scene,g,materials[level],size,name+' / '+level);
+    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    m.instanceColor.setUsage(THREE.DynamicDrawUsage);
+    m.frustumCulled=true;
+    m.visible=false;
+    return m;
+  }));
+  const batches=stands.flat(),pivot=new THREE.Vector3(1e6,1e6,1e6);
+  const append=(m,p)=>{
+    const i=m.count++;
+    m.setMatrixAt(i,p.matrix);
+    m.setColorAt(i,p.color);
+    m.geometry.attributes.arbBand.setXY(i,p.near,p.mid||1e6);
+  };
+  let lastScale=0;
+  return (camera,scale)=>{
+    if(Math.abs(lastScale-scale)<step && camera.position.distanceToSquared(pivot)<16)return;
+    lastScale=scale;
+    pivot.copy(camera.position);
+    // Cover all possible interpolated reach and position changes before
+    // the next upload. The GPU always tests the actual eye position.
+    const hi=Math.min(largestReach,scale+step)*1.18,lo=(scale-step)*.82;
+    for(const m of batches)m.count=0;
+    for(const block of blocks){
+      const limit=block.range*hi+pad+tileWidth*Math.SQRT1_2;
+      const dx=block.x-pivot.x,dz=block.z-pivot.z;
+      if(dx*dx+dz*dz>limit*limit)continue;
+      for(const p of block.trees){
+        const x=p.x-pivot.x,y=p.y-pivot.y,z=p.z-pivot.z;
+        const d2=x*x+y*y+z*z;
+        const beyond=p.mid*hi+pad;
+        if(p.mid && d2>beyond*beyond)continue;
+        const nearEnd=p.near*hi+pad;
+        const mediumStart=Math.max(0,p.near*lo-pad);
+        const stack=stands[p.variation];
+        if(d2<nearEnd*nearEnd){
+          append(stack[0],p);
+          const end=stemRange(p)*hi+pad;
+          const dy=Math.max(0,Math.abs(y)-p.matrix.elements[5]*.5);
+          if(x*x+dy*dy+z*z<end*end)append(stack[2],p);
+        }
+        if(d2>mediumStart*mediumStart)append(stack[1],p);
+      }
+    }
+    for(const m of batches){
+      m.visible=m.count>0;
+      if(!m.visible)continue;
+      // Rebuild the conservative sphere on compacted batches for independent
+      // culling by the main, reflection and directional shadow cameras.
+      m.computeBoundingSphere();
+      m.boundingSphere.radius+=1.5;
+      for(const attr of [m.instanceMatrix,m.instanceColor,m.geometry.attributes.arbBand]){
+        attr.clearUpdateRanges();
+        attr.addUpdateRange(0,m.count*attr.itemSize);
+        attr.needsUpdate=true;
+      }
+    }
+  };
+}
+
 export function createForest(scene, trees) {
   const loader = new THREE.TextureLoader();
   const uniforms = {
@@ -397,7 +540,7 @@ export function createForest(scene, trees) {
     arbObserver: { value: new THREE.Vector3(1e6,1e6,1e6) },
     arborNormalMap: { value: null }
   };
-  let refresh;
+  let refresh,oakBark;
   let lastCamera;
   const geometry=async name=>{
     const r=await fetch(asset(name+'.bin'));
@@ -445,6 +588,7 @@ export function createForest(scene, trees) {
       cursor=end;
     }
     if(cursor!==collars.length)throw Error('Tree collar data does not match the trunks.');
+    oakBark={map:scans[1].barkColour.value,normalMap:scans[1].barkNormal.value};
     const detail=scans.map(scan=>[
       treeMaterials(foliage,{...uniforms,...scan},0),
       treeMaterials(foliage,{...uniforms,...scan},1),
@@ -456,14 +600,12 @@ export function createForest(scene, trees) {
     plane.setAttribute('treeInfo',new THREE.InstancedBufferAttribute(info,4));
     const sprites = batch(scene,plane,horizon,trees.length,'Woodland • horizon');
     sprites.receiveShadow = false;
-    const sizes = new Uint32Array(MODEL_COUNT);
     const transform = new THREE.Matrix4(), color = new THREE.Color();
     const plants = trees.map(({x,y,z,h,type,seed},i) => {
       const pine = type === 'pine', gold = type === 'gold';
       const t = fract(seed * 31.712);
       const variation = pine ? Math.floor(t*6) :
         gold ? 12+Math.floor(t*4) : 6+Math.floor(t*6);
-      sizes[variation]++;
       const f = fract(seed*193.17), q = fract(seed*47.269);
       const width = .82 + .37 * f;
       const scale = .84 + .32*fract(seed*343.884);
@@ -484,76 +626,31 @@ export function createForest(scene, trees) {
                matrix:transform.clone(), color:color.clone() };
     });
     sprites.count = trees.length;
-    const stands = models.map((lods,k) => lods.map((g,level) => {
-      if(level!==1){
+    const species=models.map((shapes,k)=>{
+      for(const g of [shapes[0],shapes[2]]){
         g.computeTangents();
         g.setAttribute('arbTangent',g.getAttribute('tangent'));
         g.deleteAttribute('tangent');
       }
-      const bands = new THREE.InstancedBufferAttribute(new Float32Array(2*sizes[k]),2);
-      bands.setUsage(THREE.DynamicDrawUsage);
-      g.setAttribute('arbBand',bands);
-      const m = batch(scene,g,detail[k<6?0:k<12?1:2][level],sizes[k],'Woodland • '+k+' / '+level);
-      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      m.instanceColor.setUsage(THREE.DynamicDrawUsage);
-      return m;
-    }));
-    const batches = stands.flat();
-    // The shader fades at the exact camera position every frame. Use a
-    // padded band for the CPU population so a 4 m batch refresh never changes
-    // a visible pixel, even on tiny saplings and on fast camera movements.
-    const pivot = new THREE.Vector3(1e6,1e6,1e6);
-    const append = (m,p) => {
-      const i=m.count++;
-      m.setMatrixAt(i,p.matrix);
-      m.setColorAt(i,p.color);
-      m.geometry.attributes.arbBand.setXY(i,p.near,p.mid);
-    };
-    let lastScale;
-    refresh = camera => {
-      const scale=uniforms.arbReach.value;
-      uniforms.arbObserver.value.copy(camera.position);
-      if (scale===lastScale && camera.position.distanceToSquared(pivot)<16) return;
-      lastScale=scale;
-      pivot.copy(camera.position);
-      for(const m of batches)m.count=0;
-      for(let i=0; i<plants.length; i++){
-        const p=plants[i];
-        const x=p.x-pivot.x,y=p.y-pivot.y,z=p.z-pivot.z;
-        const d2=x*x+y*y+z*z;
-        const beyond=p.mid*scale*1.18+4.25;
-        if(d2>beyond*beyond)continue;
-        const nearEnd=p.near*scale*1.18+4.25;
-        const mediumStart=Math.max(0,p.near*scale*.82-4.25);
-        if(d2<nearEnd*nearEnd){
-          append(stands[p.variation][0],p);
-          const h=p.matrix.elements[5];
-          const end=Math.min(p.near*.54,Math.max(12,Math.min(26,h*1.47)))*scale*1.18+4.25;
-          const dy=Math.max(0,Math.abs(y)-h*.5);
-          if(x*x+dy*dy+z*z<end*end)append(stands[p.variation][2],p);
-        }
-        if(d2>mediumStart*mediumStart)append(stands[p.variation][1],p);
-      }
-      for(const m of batches){
-        m.visible=m.count>0;
-        if(!m.visible)continue;
-        for(const attr of [m.instanceMatrix,m.instanceColor,m.geometry.attributes.arbBand]){
-          attr.clearUpdateRanges();
-          attr.addUpdateRange(0,m.count*attr.itemSize);
-          attr.needsUpdate=true;
-        }
-      }
-    };
-    if (lastCamera) refresh(lastCamera);
+      return {name:'Woodland • '+k,shapes,materials:detail[k<6?0:k<12?1:2]};
+    });
+    refresh=treeInstances(scene,species,plants);
+    if(lastCamera)refresh(lastCamera,uniforms.arbReach.value);
   });
   return {
     ready,
-    update(camera, timeSeconds, quality = 1, night=0) {
+    get oakBark(){return oakBark;},
+    get reach(){return uniforms.arbReach.value;},
+    update(camera, timeSeconds, quality = 1, night=0, dt=1/60) {
       uniforms.arbNight.value=night;
-      lastCamera = camera;
       uniforms.arbTime.value = timeSeconds;
-      uniforms.arbReach.value = +quality === 0 ? .63 : +quality === 2 ? 1.32 : 1;
-      if (refresh) refresh(camera);
+      uniforms.arbObserver.value.copy(camera.position);
+      const target=[.63,1,largestReach][quality];
+      const current=uniforms.arbReach.value;
+      const reach=!lastCamera||Math.abs(current-target)<.002?target:THREE.MathUtils.damp(current,target,3.5,dt);
+      uniforms.arbReach.value=reach;
+      lastCamera=camera;
+      if(refresh)refresh(camera,reach);
     }
   };
 }

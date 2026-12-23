@@ -518,7 +518,7 @@ export function buildArchitecture(scene,heightAt){
   }
   place(-135,51,-105,0,castle);
 
-  const chimneys=[];
+  const chimneys=[],windowSeats=[];
   const tiles=[0xa34a2f,0x99422d,0xc06039,0xb35937,0xaa6047,0x823f32,0x9e452c];
   const walls=[0xffebc8,0xf5ddbb,0xecce96,0xfce0b3,0xffdfbc,0xe2bb91];
   const pick=values=>values[floor(rnd()*values.length)];
@@ -627,7 +627,11 @@ export function buildArchitecture(scene,heightAt){
             }
           }else if(level||rnd()>.22){
             window(xx,y+(level?.69:1.06),Z+.035,1.02,1.38,(span>2.61&&rnd()<.72)?shutter:null);
-            if((j===0&&level===1)||(j===0&&i===2)||(j===1&&level&&i===1))planter(xx,y+(level?.62:1),Z+.04);
+            const planted=(j===0&&level===1)||(j===0&&i===2)||(j===1&&level&&i===1);
+            if(planted)planter(xx,y+(level?.62:1),Z+.04);
+            // Record actual sills so the ground-floor boxes follow the random
+            // window layout, never the neighbouring door or a braced bay.
+            if(!level)windowSeats.push({at:world([xx,1,Z+.04]),yaw,side:j,bay:i,planted});
           }else{
             beam('wood',oak,[x,y+.65,Z+.038],[x+span,Y-.22,Z+.038],.14);
           }
@@ -649,6 +653,7 @@ export function buildArchitecture(scene,heightAt){
         box('wood',timber,0,H+R*.43,Z,.16,R*.56,.16);
         box('wood',timber,0,H+R*.42,Z,(w+e*2)*.59,.17,.17);
         window(0,H+.26,Z,.95,min(1.45,R*.39));
+        if(!tall&&j===0)windowSeats.push({at:world([0,H+.16,Z]),yaw,side:j,gable:true});
       }
     });
     gable(H,w+2*e,d+2*e,R,tile,'plaster',plaster);
@@ -728,9 +733,14 @@ export function buildArchitecture(scene,heightAt){
     round('stone',rim,0,2.34,0,.3,1.12,.54,12);
     round('gold',gold,0,2.86,0,.25,0,.76,8);
   });
-  function fence(x1,z1,x2,z2){
+  function fence(x1,z1,x2,z2,stoneWall=false){
     line([x1,z1],[x2,z2],length=>{
       const count=Math.ceil(length/2.78);
+      // Wall segments replace fence runs. Keep later random details stable.
+      if(stoneWall){
+        for(let j=0;j<=count;j++)rnd();
+        return;
+      }
       for(let j=0;j<=count;j++){
         const x=length*(j/count-.5);
         box('wood',oak,x,4.88,0,.18,1.25+.21*rnd(),.18);
@@ -741,9 +751,9 @@ export function buildArchitecture(scene,heightAt){
   }
   for(const segment of [
     [-167,12,-167,42],[-167,43,-159,43],[-148,43,-139,43],
-    [-117,13,-117,32],[-102,12,-102,27],[-101,43,-96,43],
-    [-87,45,-80,45],[-64,43,-55,43],[-55,43,-55,13],
-    [-159,61,-152,61],[-139,61,-132,61],[-120,61,-116,61],[-116,61,-116,79],
+    [-117,13,-117,32,true],[-102,12,-102,27,true],[-101,43,-96,43],
+    [-87,45,-80,45,true],[-64,43,-55,43],[-55,43,-55,13],
+    [-159,61,-152,61],[-139,61,-132,61],[-120,61,-116,61,true],[-116,61,-116,79],
     [-165,91,-165,101],[-165,101,-143,101],[-118,90,-118,101],[-118,101,-133,101],
     [-103,103,-86,103],[-75,103,-55,103],[-55,103,-55,83],[-55,74,-55,60],
     [-55,60,-61,60],[-90,96,-82,96]
@@ -757,7 +767,7 @@ export function buildArchitecture(scene,heightAt){
       round('solid',iron,x,5+s*f,z,r,r,.078,12,.65,1,false);
     }
   }
-  for(const [x,z] of [[-89,43],[-121,44],[-77,34],[-118,69],[-89,82],[-81,69],[-62,79],[-157,63]]){
+  for(const [x,z] of [[-89,43],[-125,44],[-77,34],[-118,69],[-89,82],[-81,69],[-62,79],[-157,63]]){
     barrel(x,z,1.07);barrel(x+.89,z+.28,.85);barrel(x+.84,z-.71,.98);
   }
   for(const {x,z,h,y} of villageTrees())shade(x,z,h*.68,h*.68,y+.03);
@@ -991,5 +1001,5 @@ export function buildArchitecture(scene,heightAt){
     drift(timeSeconds);
   }
   update(0);
-  return {update,ready:Promise.all(wait),wood:materials.wood};
+  return {update,ready:Promise.all(wait),wood:materials.wood,windowSeats};
 }

@@ -43,6 +43,7 @@ h1{font-size:clamp(32px,3.1vw,64px);line-height:1.13;margin-right:14px;letter-sp
 #cycleLabel{padding:1px 0 1px 9px;min-width:45px;border-left:1px solid #fff5d756;color:var(--gold);font-size:13px}
 #cycleToggle[aria-pressed=true]{border-color:#f5dc9ecc;background:#142829cc}
 #cycleToggle[aria-pressed=true] svg{animation:orbit 12s linear infinite}
+body.suspended #cycleToggle[aria-pressed=true] svg{animation-play-state:paused}
 @keyframes orbit{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){#cycleToggle[aria-pressed=true] svg{animation:none}}
 body.moonlit .hud{background:linear-gradient(#030c2052,transparent 16%,transparent 75%,#030b1b8c)}
@@ -53,7 +54,8 @@ kbd{font:500 11px "Segoe UI",sans-serif;background:#10222050;border:1px solid #f
 kbd:last-of-type{margin-right:4px}
 kbd:only-of-type{padding:0 6px}
 #controls label{padding:clamp(5px,calc(3vh - 15px),13px) 0}
-@media(max-width:1350px){.tips span:nth-child(3){display:none}}
+@media(max-width:1440px){.tips span:nth-child(3){display:none}}
+@media(max-width:1270px){.tips span:last-child{display:none}}
 #note{position:absolute;left:50%;top:17%;background:#142728bf;border-radius:24px;font-size:13px;letter-spacing:.04em;padding:10px 17px;opacity:0;transform:translateX(-50%);transition:opacity .3s}
 #loading{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:radial-gradient(ellipse farthest-side at 50% 45%,#233d3e,#0d1b1e);transition:opacity .7s}
 #loading svg{width:82px;height:82px;color:var(--gold)}
@@ -86,7 +88,7 @@ input[type=range]{width:100%;margin:6px 0}
 input[type=checkbox]{width:17px;height:17px}
 select,.textbtn{font:inherit;color:inherit;border-radius:7px;background:#213738;border:1px solid #ffffff38;padding:6px 10px}
 .textbtn{margin:16px auto 0;font-size:13px}
-dialog:has(#atlas:not([hidden])){width:min(720px,85vh,94vw);padding:23px 25px}
+dialog:has(#atlas:not([hidden])){width:min(990px,calc(94vh + 184px),94vw);padding:23px 25px}
 #chart{position:relative;overflow:hidden;cursor:crosshair;border-radius:10px}
 #chart img{width:100%;display:block;pointer-events:none}
 #pins{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;stroke:var(--gold);stroke-width:1.8;filter:drop-shadow(0 1px 2px #0f1b18)}
@@ -94,10 +96,13 @@ dialog:has(#atlas:not([hidden])){width:min(720px,85vh,94vw);padding:23px 25px}
 #chart button{position:absolute;transform:translate(-50%,-50%);font-size:12px;background:#122627dc;color:var(--gold);border-radius:20px;padding:4px 9px;border:1px solid #efd49a8a;white-space:nowrap}
 #chart button:hover{background:#5e5337}
 #here{position:absolute;pointer-events:none;width:16px;height:19px;clip-path:polygon(50% 0,100% 100%,50% 78%,0 100%);background:white;z-index:2}
-dialog:has(#atlas:not([hidden])){width:min(720px,calc(94vh - 153px),94vw);min-width:min(405px,94vw)}
-#closeups{display:flex;gap:9px;margin-top:14px}
-#closeups button{flex:1;min-height:38px;border-radius:8px;color:var(--gold);font-size:clamp(12px,1.8vh,14px);font-weight:500;padding:6px 3px}
-@media(max-width:560px),(max-height:695px){#closeups{display:grid;grid-template-columns:1fr 1fr;gap:6px}}
+.mapLayout{display:grid;grid-template-columns:1fr 267px;gap:23px;align-items:center}
+.mapViews .label{margin:0 0 10px}
+#floraTitle,#villageTitle{margin-top:clamp(13px,2.2vh,22px)}
+#closeups,#plantViews,#villageViews{display:grid;grid-template-columns:1fr 1fr;gap:clamp(5px,.9vh,9px)}
+.mapViews button{min-height:clamp(31px,5.1vh,46px);border-radius:8px;font-size:13px;font-weight:500;padding:6px 3px}
+#plantViews button,#villageViews button{color:var(--gold)}
+@media(max-width:815px){dialog:has(#atlas:not([hidden])){width:min(94vw,520px);padding:19px}.mapLayout{grid-template-columns:1fr;gap:18px}.mapViews button{min-height:35px}}
 @media(max-width:1150px){.tips{bottom:calc(100% + 4px);left:auto;right:0;transform:none;font-size:11px;gap:10px}.tips span:not(:first-child){display:none}.title button{margin-top:1px}}
 @media(max-width:850px){#compass,.tips{display:none}.orb{width:37px;height:37px}.brand{gap:9px;letter-spacing:.18em}.brand svg{width:36px;height:36px}#tour{height:38px;font-size:13px;padding:0 15px}}
 @media(max-width:610px){:root{--side:16px}.brand{font-size:13px}nav{gap:6px}footer{align-items:initial;flex-direction:column;gap:14px}.actions{justify-content:space-between}.label{font-size:10px}h1{font-size:28px}#chart button{font-size:10px;padding:3px 6px}}

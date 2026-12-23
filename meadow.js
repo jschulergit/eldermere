@@ -1,4 +1,6 @@
 import * as THREE from 'three'
+import { addHerbs } from './botany.js'
+import { foliageUniforms,windGLSL,lightGLSL } from './foliage.js'
 
 // The three layers of grass coexist. As the camera approaches, finer blades
 // grow in between the existing tufts without replacing their silhouettes.
@@ -168,54 +170,52 @@ function bracken() {
   return finish()
 }
 
-function foliageMaterial(time) {
+function foliageMaterial() {
   const m = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })
   m.onBeforeCompile = shader => {
-    shader.uniforms.breezeTime = time
-    shader.vertexShader = shader.vertexShader.replace('#include <common>', `
+    Object.assign(shader.uniforms, foliageUniforms)
+    const varyings='varying vec3 vFescueRest; varying vec2 vFescueLight;\n'
+    shader.vertexShader = windGLSL + varyings + shader.vertexShader.replace('#include <common>', `
       #include <common>
-      uniform float breezeTime;
       attribute vec4 rootSize;
       attribute vec4 rotationColor;
       attribute vec4 growth;
       attribute vec2 wing;
     `).replace('#include <beginnormal_vertex>', `
-      vec2 ground = rootSize.xz;
-      float dist = distance(cameraPosition, rootSize.xyz);
-      float open = 1.0 - smoothstep(growth.x, growth.y, dist);
+      float dist = distance(elderEye, rootSize.xyz);
+      float detail = elderReach * (.95 + .05*rotationColor.x);
+      float open = 1.0 - smoothstep(growth.x, growth.y, dist/detail);
       mat2 yaw = mat2(rotationColor.x, rotationColor.y, -rotationColor.y, rotationColor.x);
       vec3 sprig = position;
       sprig.xz = yaw * (sprig.xz + wing * (0.047 * min(dist, 42.0)));
-      float breeze = sin(dot(ground, vec2(.18, .063)) - breezeTime * 1.65);
-      float gust = sin(dot(ground, vec2(.23, -.27)) - breezeTime * 2.45);
-      float ripple = sin(dot(ground + sprig.xz, vec2(2.9, 4.2)) - breezeTime * 4.7);
-      float bend = .185 + .117*breeze + .064*gust + .035*ripple;
-      sprig.xz += growth.w * vec2(bend, .36*bend + .039*gust);
-      sprig.y -= .64 * bend*bend * growth.w;
+      vFescueRest=rootSize.xyz + sprig * rootSize.w;
+      vec2 wind = elderWind(rootSize.xyz);
+      vec2 bend = .438*wind;
+      sprig.xz += growth.w * bend;
+      sprig.y -= .68 * dot(bend,bend) * growth.w;
       vec3 objectNormal = normal;
-      objectNormal.xz = yaw * normal.xz - vec2(.78, .28)*bend;
+      objectNormal.xz = yaw * normal.xz - bend * (.42+min(.8,growth.w));
       float lengthFraction = growth.z;
+      float tip = lengthFraction >= 0. ? lengthFraction : smoothstep(.02,.27,position.y);
+      vFescueLight = vec2(.38+.59*tip, tip * fract(rotationColor.z)*1.37*open);
       if (lengthFraction >= 0.) {
-        float tint = rotationColor.z;
+        float tint = floor(rotationColor.z)/255.;
         vec3 biome = mix(vec3(.084, .127, .038), vec3(.238, .246, .039), min(1., tint*2.));
         biome = mix(biome, vec3(.48,.323,.089), max(0., tint*2.-1.));
         // Darken the packed roots, then lift the sun-facing tips.
         vec3 rootShade = vec3(.32,.39,.23);
-        vec3 tips = vec3(1.60,1.79,1.11) + .18*breeze + .09*ripple;
+        vec3 tips = vec3(1.57,1.72,1.09) + .34*wind.x;
         vColor.xyz *= biome * mix(rootShade, tips, lengthFraction);
       }
       vColor.xyz *= rotationColor.w;
     `).replace('#include <begin_vertex>', `
       vec3 transformed = rootSize.xyz + sprig * (rootSize.w * open);
     `)
-    shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', `
+    shader.fragmentShader = lightGLSL + varyings + shader.fragmentShader.replace('#include <normal_fragment_begin>', `
       #include <normal_fragment_begin>
       normal *= faceDirection;
     `).replace('#include <opaque_fragment>', `
-      #if NUM_DIR_LIGHTS > 0
-        float backLight = saturate(dot(-normalize(vViewPosition), directionalLights[0].direction));
-        outgoingLight += reflectedLight.directDiffuse * vec3(.72,.65,.32) * pow(backLight, 3.0);
-      #endif
+      outgoingLight=elderLeafLight(outgoingLight,diffuseColor.rgb,normal*mat3(viewMatrix),vFescueRest,vFescueLight.x,vFescueLight.y);
       #include <opaque_fragment>
     `)
   }
@@ -224,9 +224,19 @@ function foliageMaterial(time) {
 
 // Distribute clumps over a jittered grid in each cell. Both the positions and
 // the bloom patches regenerate identically after flying to a different coast.
-function populate(cell, layer, surfaceAt) {
-  const { x, z } = cell, { grid, id } = layer
+function populate(cell, layer, surfaceAt, ecology) {
+  const { x, z } = cell, { grid, id, beds } = layer
+  const cx = CELL*(x+.5), cz = CELL*(z+.5)
+  const native = beds && !beds.some(([u,v,rx,rz]) => ((cx-u)/(rx+4))**2 + ((cz-v)/(rz+4))**2 < 1)
+  const fit = layer.fit
+  // Painted drifts are seed sources. Suitable patches can naturalise beyond
+  // them, with the same terrain and path exclusions as ordinary grasses.
+  if (native) {
+    const spread = .19*Math.sin(cx*.064+cz*.139+id*17)+.16*Math.sin(cz*.17-cx*.086+id*4)
+    if (fit(cell.site)+spread < 1.075) return []
+  }
   const rng = randomSequence(Math.imul(x,73856093) ^ Math.imul(z,19349663) ^ Math.imul(id+1,83492791))
+  const site={}
   const out = new Float32Array(grid*grid*8)
   let i = 0
   for (let a=0; a<grid; ++a) for (let b=0; b<grid; ++b) {
@@ -238,10 +248,14 @@ function populate(cell, layer, surfaceAt) {
       if (wave < .86 + .92*rng()) continue
     }
     const s = surfaceAt(u, v)
-    if (!s || !(s.grass > rng()) || !Number.isFinite(s.y)) continue
+    if (!s || !(s.grass>0) || !Number.isFinite(s.y)) continue
+    ecology.sample(u,v,site)
+    const habitat=clamp(fit(site))
+    const density=native?.61*habitat:id<3?.55+.53*habitat:beds?.47+.69*habitat:.12+.98*habitat
+    if(s.grass*density <= rng())continue
     if (id===5 && s.tint > .47 + rng()*.27) continue
     const patch = .5 + .25*Math.sin(.68*u+.18*v+1.4*Math.sin(.31*v)) + .25*Math.cos(.57*v-.31*u)
-    const scale = (.63 + .54*patch + rng()*.36) * (.64 + .36*s.grass)
+    const scale = (.63 + .54*patch + rng()*.36) * (.64 + .36*s.grass) * (.81+.235*habitat)
     const angle = rng()*TAU
     out[i++] = u
     out[i++] = s.y - .039
@@ -249,19 +263,38 @@ function populate(cell, layer, surfaceAt) {
     out[i++] = scale
     out[i++] = Math.cos(angle)
     out[i++] = Math.sin(angle)
-    out[i++] = clamp(s.tint + (patch-.5)*.21 + (rng()-.5)*.12)
+    // Quantised pigment and continuous moisture share one instance float.
+    const tint=clamp(s.tint + (patch-.5)*.21 + (rng()-.5)*.12 + (.4-site.moisture)*.21)
+    out[i++] = Math.round(tint*255) + .31 + .66*site.moisture
     out[i++] = .86 + rng()*.26
   }
   return out.subarray(0,i)
 }
 
-export function createMeadow(scene, surfaceAt) {
+// Suitability by growth habit. Altitude and slope favour low alpine cover,
+// damp shade favours ferns and bells, salt-tolerant grasses follow the shore.
+const pasture=s=>1-.49*s.altitude-.48*s.slope-.47*Math.abs(s.moisture-.48)-.39*(1-s.sun)
+const bank=s=>.31+.59*s.moisture+.29*s.water-.35*s.slope-.23*s.altitude
+const shade=s=>.18+.57*(1-s.sun)+.69*s.moisture-.21*s.slope
+const sun=s=>.23+.82*s.sun-.53*Math.abs(s.moisture-.33)-.53*s.altitude-.28*s.slope
+const scrub=s=>.05+.64*s.altitude+.42*s.sun+.21*s.slope-.27*s.moisture
+const dune=s=>Math.min(1,s.water*1.86)*clamp(1.13-14*s.altitude)*(.41+.79*s.sun-.26*s.slope)
+const habitatFor={
+  'Wild oats':sun,'Bentgrass':s=>Math.max(bank(s),pasture(s)*.96),
+  'Field poppies':sun,'Bracken':shade,'Lavender':sun,'Cornflowers':sun,
+  'Buttercups':bank,'White clover':pasture,'Foxgloves':shade,
+  'Woodland bluebells':shade,'Hart’s tongue ferns':shade,
+  'Ling heather':scrub,'Flowering gorse':scrub,'Alpine starwort':scrub,
+  'Sea thrift':dune,'Marram grass':dune
+}
+
+export function createMeadow(scene, surfaceAt, ecology) {
   const group = new THREE.Group()
   group.name = 'Ground cover'
   scene.add(group)
-  const time = { value: 0 }, material = foliageMaterial(time)
+  const material = foliageMaterial()
   const layers = []
-  function addLayer(name, geometry, radius, grid) {
+  function addLayer(name, geometry, radius, grid, beds) {
     const mesh = new THREE.Mesh(geometry, material)
     mesh.name = name
     mesh.frustumCulled = false
@@ -269,13 +302,13 @@ export function createMeadow(scene, surfaceAt) {
     mesh.visible = false
     group.add(mesh)
     // Capacity covers a full disc even for a near-vertical field of view.
-    const capacity = Math.ceil(Math.PI * ((radius/CELL + 1.5)*grid)**2)
+    const capacity = Math.ceil(Math.PI * ((1.18*radius/CELL + 1.5)*grid)**2)
     const data = new THREE.InstancedInterleavedBuffer(new Float32Array(capacity*8), 8)
     data.setUsage(THREE.DynamicDrawUsage)
     geometry.setAttribute('rootSize', new THREE.InterleavedBufferAttribute(data,4,0))
     geometry.setAttribute('rotationColor', new THREE.InterleavedBufferAttribute(data,4,4))
     geometry.instanceCount = 0
-    layers.push({mesh, data, radius, grid, id: layers.length})
+    layers.push({mesh, data, radius, grid, beds, fit:habitatFor[name]||pasture, id: layers.length})
   }
   addLayer('Fescue', tuft(0,8,15), 15, 13)
   addLayer('Wild oats', tuft(1,17,31), 31, 10)
@@ -283,51 +316,59 @@ export function createMeadow(scene, surfaceAt) {
   addLayer('Oxeye daisies', blossoms(false), 34, 5)
   addLayer('Field poppies', blossoms(true), 34, 4)
   addLayer('Bracken', bracken(), 28, 5)
+  addHerbs(plant,addLayer)
 
   const cells = new Map(), clip = new THREE.Matrix4(), frustum = new THREE.Frustum()
   const nearby = [], bounds = new THREE.Sphere()
   const lastPos = new THREE.Vector3(Infinity,Infinity,Infinity)
   const lastRot = new THREE.Quaternion()
-  let lastZoom
-  function update(camera, seconds) {
-    time.value = seconds
+  let lastZoom, lastReach
+  function update(camera, reach) {
     const pos = camera.position
-    if (lastPos.distanceToSquared(pos) < .025 &&
+    if (reach===lastReach && lastPos.distanceToSquared(pos) < .025 &&
       Math.abs(lastRot.dot(camera.quaternion)) > .999993 && lastZoom === camera.projectionMatrix.elements[0]) return
     lastPos.copy(pos)
+    lastReach=reach
     lastRot.copy(camera.quaternion)
     lastZoom = camera.projectionMatrix.elements[0]
     camera.updateMatrixWorld()
     clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     frustum.setFromProjectionMatrix(clip)
     const ix = Math.floor(pos.x/CELL), iz = Math.floor(pos.z/CELL)
-    if (cells.size > 1000) {
-      for (const [key,c] of cells) if (Math.abs(c.x-ix)>13 || Math.abs(c.z-iz)>13) cells.delete(key)
+    if (cells.size > 1200) {
+      for (const [key,c] of cells) if (Math.abs(c.x-ix)>15 || Math.abs(c.z-iz)>15) cells.delete(key)
     }
     nearby.length = 0
-    for (let x=ix-12; x<=ix+12; ++x) for (let z=iz-12; z<=iz+12; ++z) {
+    const horizon=55*reach, span=Math.ceil((horizon+4)/CELL)
+    for (let x=ix-span; x<=ix+span; ++x) for (let z=iz-span; z<=iz+span; ++z) {
       const u = (x+.5)*CELL, v = (z+.5)*CELL
       const flatDist = (u-pos.x)**2+(v-pos.z)**2
-      if (flatDist > 59**2) continue
+      if (flatDist > (horizon+4)**2) continue
       const key = (x<<16) | (z & 65535)
       let c = cells.get(key)
       if (!c) {
         const s = surfaceAt(u,v)
-        c = {x,z,y:s?.y ?? -100, cover:[]}
+        c = {x,z,y:s?.y ?? -100, site:ecology.sample(u,v),cover:[]}
         cells.set(key,c)
       }
       bounds.center.set(u,c.y+.25,v)
       bounds.radius = 7
       if (!frustum.intersectsSphere(bounds)) continue
       c.minDistance = Math.max(Math.sqrt(flatDist)-3.54, Math.sqrt(flatDist+(c.y-pos.y)**2)-7)
-      if (c.minDistance < 55) nearby.push(c)
+      if (c.minDistance < horizon) nearby.push(c)
     }
     for (const layer of layers) {
-      const { radius, data, id, mesh } = layer, max = radius*radius
+      const { data, id, mesh } = layer, radius=layer.radius*reach, max = radius*radius
       let j = 0
       for (const c of nearby) {
         if (c.minDistance >= radius) continue
-        const buffer = c.cover[id] ??= populate(c,layer,surfaceAt)
+        const buffer = c.cover[id] ??= populate(c,layer,surfaceAt,ecology)
+        if(!buffer.length)continue
+        if(c.minDistance+14<radius){
+          data.array.set(buffer,j)
+          j+=buffer.length
+          continue
+        }
         for (let i=0; i<buffer.length; i+=8) {
           const dx = buffer[i]-pos.x, dy = buffer[i+1]-pos.y, dz = buffer[i+2]-pos.z
           if (dx*dx+dy*dy+dz*dz >= max) continue

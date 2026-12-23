@@ -18,6 +18,10 @@ Open [Eldermere](http://127.0.0.1:4196/) or [start with the automatic day and ni
 
 ## Take a flight
 
+Try [the meadow at 07:15](http://127.0.0.1:4196/?morning#flowers) to see backlit leaves and dew under the oak. Follow the [wind across the grain fields](http://127.0.0.1:4196/?morning&auto#grain) as the light changes. The [guide](Guide.md#wind-and-morning-light) explains the controls and how the plants respond to their surroundings.
+
+![Morning sunlight through the oak above the mill meadow](MorningMeadow.jpg)
+
 | Control | Action |
 | --- | --- |
 | Drag or use the arrow keys | Look around |
@@ -33,6 +37,16 @@ Open [Eldermere](http://127.0.0.1:4196/) or [start with the automatic day and ni
 | H / F | Toggle the interface or fullscreen |
 
 Drag **Time of day** in **Scene settings** to adjust the light. Press **T** to continue from the time you chose.
+
+Press **M** and choose **Flora** viewpoints to explore eight plantings up close. Start at [Wildflowers](http://127.0.0.1:4196/#flowers) beside the mill or [Rose Walk](http://127.0.0.1:4196/#roses) at the Priory. The [flora guide](Guide.md#flora) lists all eight stops.
+
+The map also has six [Village views](Guide.md#village). Start at [Grape Walk](http://127.0.0.1:4196/#grapes) and fly under the vines into the kitchen garden. Visit the [grain fields](http://127.0.0.1:4196/#grain) by the mill or the [roses at the Priory](http://127.0.0.1:4196/#rosarium).
+
+| [Grape Walk](GrapeWalk.jpg) | [Grain Fields](GrainFields.jpg) |
+| --- | --- |
+| ![Wooden grape arbor at the inn garden](GrapeWalk.jpg) | ![Wheat and barley below the mill](GrainFields.jpg) |
+| [Flower Boxes](FlowerBoxes.jpg) | [Priory Roses](PrioryRoses.jpg) |
+| ![Flowers below a cottage window](FlowerBoxes.jpg) | ![Rose bushes framing the Priory entrance](PrioryRoses.jpg) |
 
 ## Build the standalone viewer
 

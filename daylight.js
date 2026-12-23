@@ -2,7 +2,7 @@ import * as T from 'three';
 
 const el=id=>document.getElementById(id);
 const dayMinutes=1440, cycleMinutes=10, periodMs=cycleMinutes*60_000;
-const presets=[900,1005,720,0,375,1065];
+const presets=[900,1005,720,0,375,1065,435];
 function formatTime(minutes){
   const digits=n=>String(n).padStart(2,'0');
   return digits(Math.floor(minutes/60))+':'+digits(Math.floor(minutes%60));
@@ -15,10 +15,10 @@ export function timeControls(refresh){
   const automatic=el('autoTime'),toggle=el('timeToggle');
   const search=new URLSearchParams(location.search);
   const startAuto=search.has('auto');
-  let base=search.has('night')||location.hash==='#night'?0:startAuto?540:900;
+  let base=search.has('night')||location.hash==='#night'?0:search.has('morning')?435:startAuto?540:900;
   let lastDay=base>=360&&base<1080?base:900;
-  let running=false,epoch=0,shown=-1;
-  const current=()=>running?(base+(performance.now()-epoch)*dayMinutes/periodMs)%dayMinutes:base;
+  let running=false,suspended=false,epoch=0,shown=-1;
+  const current=()=>running&&!suspended?(base+(performance.now()-epoch)*dayMinutes/periodMs)%dayMinutes:base;
   function display(t){
     const minute=Math.floor(t);
     if(shown===minute)return;
@@ -66,6 +66,11 @@ export function timeControls(refresh){
   display(base);
   return {
     start(){if(startAuto)set(base,true);},
+    // Keep the chosen mode and fractional time across background intervals.
+    setSuspended(value){
+      if(value===suspended)return;
+      base=current();epoch=performance.now();suspended=value;
+    },
     sample(){const t=current();display(t);return t/60;},
     toggleTime,toggleAuto,reset:()=>set(900)
   };
