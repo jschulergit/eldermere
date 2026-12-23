@@ -40,6 +40,7 @@
 </header>
 <footer>
 <div class="spot">
+<div id="observerInfo"><b id="behavior"></b><span>V &nbsp;Next animal</span></div>
 <div class="label" id="eyebrow">Viewpoint</div>
 <div class="title"><h1 id="place">Crown Vale</h1>
 <button class="orb" id="prev" title="Previous viewpoint" aria-label="Previous viewpoint"><svg><use href="#arrow"/></svg></button>
@@ -49,6 +50,7 @@
 <div class="actions"><button id="tour" title="Start or pause guided flight (G)" aria-keyshortcuts="G"><svg><use href="#play"/></svg><span>Guided flight</span></button><button class="orb" data-panel="controls" title="Flight controls (?)" aria-label="Flight controls"><svg><use href="#keys"/></svg></button></div>
 </footer>
 <div id="note"></div>
+<div id="pathKey" hidden><b>Trail grid</b> &nbsp; <i></i> Open &nbsp; <i></i> Blocked &nbsp; <i></i> Route &nbsp; <kbd>P</kbd></div>
 </div>
 <div id="loading">
 <svg><use href="#crest"/></svg><h2>ELDERMERE</h2><progress max="100" value="4"></progress><div id="phase">Preparing the island</div>
@@ -56,10 +58,10 @@
 <dialog id="panel">
 <button id="close" class="orb" aria-label="Close"><svg><use href="#cross"/></svg></button>
 <section id="atlas" hidden><h2>Island map</h2>
-<div class="mapTabs" role="group" aria-label="Map layers"><button data-layer="places" aria-pressed="true">Places</button><button data-layer="towns" aria-pressed="false">Towns</button><button data-layer="bridges" aria-pressed="false">Bridges</button></div>
+<div class="mapTabs" role="group" aria-label="Map layers"><button data-layer="places" aria-pressed="true">Places</button><button data-layer="towns" aria-pressed="false">Towns</button><button data-layer="bridges" aria-pressed="false">Bridges</button><button data-layer="animals" aria-pressed="false">Wildlife</button></div>
 <p id="mapHint">Select a viewpoint or click anywhere on the map to fly there.</p>
 <div class="mapLayout">
-<div id="chart"><img src="./assets/chart.jpg" alt="Shaded relief of Eldermere"><svg id="merchant" viewBox="-1280 -1280 2560 2560" aria-hidden="true"></svg><svg id="pins" viewBox="0 0 1000 1000" aria-hidden="true"></svg><div id="here"></div></div>
+<div id="chart"><img src="./assets/chart.jpg" alt="Shaded relief of Eldermere"><svg id="merchant" viewBox="-1280 -1280 2560 2560" aria-hidden="true"></svg><svg id="pins" viewBox="0 0 1000 1000" aria-hidden="true"></svg><canvas id="habitats" width="1200" height="1200" aria-label="Live wildlife locations"></canvas><div id="here"></div></div>
 <div class="mapViews" id="places">
 <div class="label" id="closeTitle">Ground level</div><div id="closeups" aria-labelledby="closeTitle"></div>
 <div class="label" id="floraTitle">Flora</div><div id="plantViews" aria-labelledby="floraTitle"></div>
@@ -71,6 +73,15 @@
 <div class="mapViews" id="bridges" hidden>
 <label><span>Bridge view</span><select id="bridgeAngle"><option value="deck">Crossing</option><option value="above">Overlook</option></select></label>
 <div id="bridgeViews" class="waypoints"></div>
+</div>
+<div class="mapViews" id="animals" hidden>
+<div class="label">Follow an animal</div>
+<div id="animalViews"></div>
+<div id="herdViews"><button value="herd">Goat herd</button><button value="stags">Deer herd</button></div>
+<div class="label">Look for activity</div>
+<div id="encounters"><button value="waterhole">Drinking</button><button value="berries">Berries</button><button value="pursuit">Hunting</button></div>
+<label>Show trail grid &nbsp; P<input type="checkbox" id="paths"></label>
+<p id="localCount"></p>
 </div></div></section>
 <section id="options" hidden><h2>Scene settings</h2><p><span id="readout"></span><br><span id="depthMode"></span></p>
 <label>Lighting<select id="sunlight"><option value="4">Sunrise</option><option value="6">Morning dew</option><option value="2">High noon</option><option value="0" selected>Afternoon</option><option value="1">Golden hour</option><option value="5">Sunset</option><option value="3">Night</option><option value="custom" disabled>Custom</option></select></label>
@@ -83,7 +94,7 @@
 <label>Graphics<select id="quality"><option value="auto" selected>Auto</option><option value="2">Ultra</option><option value="1">High</option><option value="0">Performance</option></select></label>
 <label>Field of view <output id="fovValue">58°</output><input type="range" id="fov" min="30" max="90" value="58"></label>
 <label>Flight speed <output id="speedValue">24 m/s</output><input type="range" id="speed" min="3" max="90" value="24"></label>
-<label>Animate wind, water and townsfolk<input type="checkbox" id="animate" checked></label>
+<label>Animate wildlife, wind, water and people<input type="checkbox" id="animate" checked></label>
 <label>Show flight tips<input type="checkbox" id="tipsToggle" checked></label>
 <button class="textbtn" id="reset">Restore defaults</button></section>
 <section id="controls" hidden><h2>Flight controls</h2><p>Explore freely. The camera stays above the land and sea.</p>
@@ -99,6 +110,7 @@
 <label>River Landing / Oak Grove<span>9 / 0</span></label>
 <label>Start / pause guided flight<span>G</span></label>
 <label>Open map<span>M</span></label>
+<label>Wildlife trail grid / next animal<span>P / V</span></label>
 <label>Night / previous daylight<span>N</span></label>
 <label>Auto day / night · 10 min<span>T</span></label>
 <label>Hide interface<span>H</span></label>

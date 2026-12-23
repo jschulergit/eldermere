@@ -42,7 +42,7 @@ export function setDepthMode(camera,reversed){
   camera.updateProjectionMatrix();
 }
 
-export function cameraRange(camera,land){
+export function cameraRange(camera,land,observing=false){
   const p=camera.position;
   const altitude=Math.max(0,p.y-Math.max(0,land.heightAt(p.x,p.z)));
   let town=Math.max(Math.abs(p.x+112)-72,Math.abs(p.z-56)-62,p.y-40);
@@ -53,7 +53,7 @@ export function cameraRange(camera,land){
   const grove=Math.max(Math.hypot(p.x-119.78,p.z-6.24)-7,p.y-53);
   const inside=1-T.MathUtils.smoothstep(Math.min(town,castle,mill,tower,grove),0,14);
   const out=Math.min(16,.35+.012*altitude);
-  camera.near=T.MathUtils.lerp(out,.095,inside);
+  camera.near=observing?.046:T.MathUtils.lerp(out,.095,inside);
   // Fit the far side of the entire island, even when flying over open sea.
   camera.far=Math.min(8200,Math.hypot(Math.abs(p.x)+1390,Math.abs(p.z)+1390,p.y)+1100+Math.min(p.y*.8,1700));
   camera.updateProjectionMatrix();

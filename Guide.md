@@ -31,7 +31,9 @@ Press **G** to follow a 108-second loop over the bridge, past the castle, across
 | 0 | Visit Oak Grove beside the windmill and inspect the bark and canopy at low speed |
 | T | Start or pause a 10-minute day and night cycle at the current time |
 | N | Toggle Night and the last daylight setting, including during a guided flight |
-| M | Open the map. Choose Places, Towns or Bridges, or click directly on the terrain |
+| M | Open the map. Choose Places, Towns, Bridges or Wildlife, or click directly on the terrain |
+| V | Start watching deer, or switch to another individual of the species you are watching |
+| P | Toggle the wildlife navigation grid and current routes |
 | Escape | Stop flight and reset the camera to Crown Vale |
 | G | Start, pause or resume the guided flight |
 | H / F | Toggle the interface / fullscreen |
@@ -40,6 +42,37 @@ Press **G** to follow a 108-second loop over the bridge, past the castle, across
 Press **7** and fly up the aisle to see the rose window, stone ribs and candlelit altar. Press **8** for a view from the keep's entrance toward the throne. Both rooms open directly onto the landscape. Back out through the doors with **S**. Flight slows near each doorway for close inspection. Hold **Z** for finer control or **Shift** to accelerate.
 
 Press **0** to start beside an old oak. Hold **Z** and use **A** or **D** to move sideways across the bark. Follow the trunk upward with **E** to see how the branches divide. Move beyond the grove to return to cruising speed. Use **H** to hide the interface. The local server also accepts a [direct link to Oak Grove](http://127.0.0.1:4196/#grove).
+
+## Wildlife
+
+Press **M** and choose **Wildlife**. Select [Goat herd](http://127.0.0.1:4196/#herd) or [Deer herd](http://127.0.0.1:4196/#stags) for a view across a whole pasture. Bright dots show active animals. Dim dots mark the last positions of animals in unloaded areas. Select either kind to visit. The map lists the population of each species and the number currently active nearby.
+
+Press **V** for an individual close-up, then press it again to switch animals. The arrows change species. **H** hides the controls. The observer camera is silent. Use movement keys, arrow keys or a mouse drag to take control. Hold **Z** to approach slowly. When you get within about eight feet at ground level, the animal steps back just far enough to give you about ten feet of room. Other herd members keep grazing. Animals ignore feeding, hunting and social routes that would bring them closer to a nearby viewer. **Escape** returns to Crown Vale.
+
+| Watch | What to look for |
+| --- | --- |
+| [Red deer](http://127.0.0.1:4196/#deer) | Stags, does and spotted fawns grazing and drinking in woodland groups and open meadows |
+| [Goats](http://127.0.0.1:4196/#goat) | Horned bucks, does and kids grazing among the wildflowers and visiting ponds |
+| [Red fox](http://127.0.0.1:4196/#fox) | A low stalking gait, a sprint after a rabbit, then a pounce or a pause to listen |
+| [Wild rabbit](http://127.0.0.1:4196/#rabbit) | Ears raised on alert, zigzag escapes and returns to a warren |
+| [Wild boar](http://127.0.0.1:4196/#boar) | Family groups rooting, taking berries or resting in mud |
+| [Red squirrel](http://127.0.0.1:4196/#squirrel) | Squirrels playing, handling acorns and escaping up a tree |
+
+The activity buttons look for [drinking](http://127.0.0.1:4196/#waterhole), [berry feeding](http://127.0.0.1:4196/#berries) and [hunting](http://127.0.0.1:4196/#pursuit). An animal may still be approaching the site or may finish while you watch. If there is no current match, the camera selects a likely animal. These are live encounters. No animal is removed after a pounce and food patches replenish implicitly.
+
+### Reading the trail grid
+
+Press **P** or check **Show trail grid** in Wildlife. This cuts away the nearby canopy to reveal the forest floor and raises the camera while following. In free flight you can move around the grid yourself. Green squares are passable, red squares are blocked, and muted blue marks passable terrain in a separate region. Gold lines trace current routes to diamond-shaped destinations. Resting animals have no active route. Press **P** again to restore the canopy and hide the grid. Try [a fox with the trail grid on](http://127.0.0.1:4196/?paths#pursuit).
+
+The simulation builds a 1,025 × 1,025 navigation grid with 2.5-metre spacing from the same graded terrain used for rendering. It checks both triangles of each terrain quad, reserves space around trunks, rocks, logs, buildings and bridge approaches, then groups the remaining cells into connected regions. A* considers eight directions, penalizes elevation changes and prevents diagonal shortcuts through blocked corners. Smoothing checks every cell crossed. A blocked or over-budget search leaves the animal free to choose another goal. Access to water and bark uses short, individually checked approaches from the last safe cell.
+
+### Nearby wildlife
+
+The islands have 82 woodland territories and 59 pastures. Each pasture has 12–18 goats or deer. The animals choose separate grazing spots, take turns at watering sites and return to their herd. Time of day, hunger, thirst, fatigue, curiosity and nearby threats affect their decisions.
+
+The viewer splits the world into 80-metre squares for wildlife loading. Both thresholds use the shortest distance from the camera to the section's terrain bounds. A section loads within 156 metres and stays active until you move beyond 192 metres. This leaves a 36-metre margin when you turn around near an edge or corner. Height counts too, so flying high enough lets all the wildlife sleep.
+
+Unloaded areas retain lightweight records of positions and needs. Animals there have no active movement, pathfinding or models. Returning to a section resumes its residents. The map resets on reload. Within active sections distant animals share simplified models drawn in batches. Closer animals have individual animated skeletons. Losing focus pauses the simulation. Run `node --test wildlife.test.mjs` from the source folder to check navigation, spawning, distance limits and behavior.
 
 ## Merchant roads
 
@@ -65,6 +98,8 @@ Press **M** and choose one of the eight **Flora** views. The arrows beside the v
 | --- | --- |
 | [Wildflowers](http://127.0.0.1:4196/#flowers) | Lupines, lavender, cornflowers, poppies, oxeye daisies, buttercups, clover and dandelions beside the wheat and barley fields |
 | [Lily Bank](http://127.0.0.1:4196/#lilies) | Pink and white water lilies, duckweed, irises, cattails, rushes and willow branches over the river |
+| [Meadow Pond](http://127.0.0.1:4196/#pond) | Cattails and irises in the shallows, with the trees reflected across the water |
+| [Deer Pond](http://127.0.0.1:4196/#deerpond) | A view from the lily pads toward the herd. Press **P** to see how animals walk around the water. |
 | [Rose Walk](http://127.0.0.1:4196/#roses) | Roses outside the Priory and a grape pergola leading to beds of vegetables, herbs and flowers. Follow the path to the red maple |
 | [Orchard](http://127.0.0.1:4196/#orchard) | Apple and pear trees, fallen fruit and cottage window boxes |
 | [Fallen Oak](http://127.0.0.1:4196/#woodland) | Bracket fungi, mushrooms, moss, pinecones, leaves and twigs in a clearing surrounded by foxgloves, ferns and bluebells |
@@ -101,7 +136,7 @@ Visit **9** for the moon and lantern reflections under Stonebridge. Try **3** or
 
 Open the [meadow at 07:15](http://127.0.0.1:4196/?morning#flowers). In the offline viewer, select **Morning dew** in Scene settings, then open the map with **M** and select **Wildflowers**. Between 06:00 and 10:00 that viewpoint faces east from the shade of the old oak. Press **H** to hide the controls.
 
-Watch the sunlit tips of the grasses and the small reflections on the petals as a gust passes. The same gust reaches the barley, reeds and tree crowns at different times. Clear **Animate wind, water and townsfolk** to hold the plants still while you scrub the time slider. The moisture highlights fade through the morning and disappear by 10:39.
+Watch the sunlit tips of the grasses and the small reflections on the petals as a gust passes. The same gust reaches the barley, reeds and tree crowns at different times. Clear **Animate wildlife, wind, water and people** to hold the plants still while you scrub the time slider. The moisture highlights fade through the morning and disappear by 10:39.
 
 ## Graphics
 

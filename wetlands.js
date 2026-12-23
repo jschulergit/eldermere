@@ -2,8 +2,8 @@ import * as T from 'three';
 import { lightField } from './lamps.js';
 import {weavePlants,plantShadows,foliageUniforms} from './foliage.js';
 
-// Small, authored groups in the lee of the landing, bridge abutments and
-// lake coves. All heights refer to the same flat waterline as the boats.
+// River and lake plantings share the boats' waterline. Each upland pond
+// has its own water level and a few sheltered patches along its banks.
 export function createWetlands(scene,land,ground){
   const {sin,cos,PI}=Math,tau=2*PI;
   let seed=7431;
@@ -53,6 +53,7 @@ export function createWetlands(scene,land,ground){
     scene.add(mesh);
     beds.push(mesh);
     P.length=C.length=I.length=F.length=0;
+    return mesh;
   }
 
   // A folded blade or petal. Sections give distance from the root,
@@ -127,10 +128,10 @@ export function createWetlands(scene,land,ground){
     }
   }
 
-  function pad(x,z,r,a,tint) {
+  function pad(x,z,r,a,tint,level=0) {
     // The radial slit reaches the vein junction. Scallop and lift the margin
     // instead of drawing a flat disc. Keep every point above the water.
-    const y=range(.006,.011);
+    const y=level+range(.006,.011);
     const notch=range(.13,.29);
     const root=point(x,y,z,0x819145,.94);
     const steps=22;
@@ -372,8 +373,79 @@ export function createWetlands(scene,land,ground){
   bed('Mirror Lake · eastern shore');
   stoneBed('Mirror Lake · mossy stones');
 
+  // Leave broad gaps between colonies and give each drinking approach
+  // room for an animal's shoulders as well as its muzzle at the water.
+  function plantPond(pond){
+    seed=pond.seed^0x9b572a3;
+    const {edge,level,drinks}=pond;
+    const clear=(x,z)=>drinks.every(d=>{
+      const u=x-d.x,v=z-d.z,dx=d.edgeX-d.x,dz=d.edgeZ-d.z;
+      const along=Math.max(0,Math.min(1,(u*dx+v*dz)/(dx*dx+dz*dz||1)));
+      return (u-along*dx)**2+(v-along*dz)**2>.92**2;
+    });
+    const sites=[],roots=[];
+    const count=2+Math.floor(random()*2.65);
+    const flags=random()<.55,blue=random()<.42;
+    for(let t=0;t<24&&sites.length<count;t++){
+      const i=Math.floor(random()*edge.length),p=edge[i];
+      if(!clear(p.x,p.z)||sites.some(q=>(q.x-p.x)**2+(q.z-p.z)**2<2.4**2))continue;
+      sites.push(p);
+      const n=Math.floor(range(9,18)),tall=range(.21,.64);
+      let flowers=flags&&sites.length===1?Math.floor(range(1,4)):0;
+      for(let j=0,planted=0;j<n*3&&planted<n;j++){
+        const q=edge[(i+Math.round(range(-4,4))+edge.length)%edge.length];
+        const x=q.x+range(-.52,.52),z=q.z+range(-.52,.52),y=land.heightAt(x,z);
+        if(y<level-.19||y>level+.16||!clear(x,z))continue;
+        if(roots.some(r=>(x-r.x)**2+(z-r.z)**2<.19**2))continue;
+        if(flowers&&y>level-.034){
+          iris(x,y-.02,z,range(.75,1.1),random()*tau,blue);
+          flowers--;
+        }else rush(x,y-.02,z,range(.74,1.16),random()<tall);
+        roots.push({x,z});planted++;
+      }
+    }
+    // In some coves a handful of pads shelter beside the rushes. Test
+    // the whole leaf against the sloping bed, even on a scalloped shore.
+    if(sites.length&&random()<.62){
+      const p=sites[0],pads=[],limit=Math.floor(range(4,8));
+      const a=Math.atan2(pond.z-p.z,pond.x-p.x),c=cos(a),s=sin(a);
+      for(let j=0;j<48&&pads.length<limit;j++){
+        const u=range(.56,1.48),v=range(-.89,.89);
+        const x=p.x+c*u-s*v,z=p.z+s*u+c*v,r=range(.106,.208);
+        if(land.heightAt(x,z)>level-.105||!clear(x,z))continue;
+        if(pads.some(q=>(x-q.x)**2+(z-q.z)**2<((r+q.r)*1.12)**2))continue;
+        let wet=true;
+        for(let k=0;k<8;k++){
+          const b=k*PI*.25;
+          if(land.heightAt(x+cos(b)*r*1.2,z+sin(b)*r*1.2)>level-.025){wet=false;break;}
+        }
+        if(!wet)continue;
+        const y=pad(x,z,r,random()*tau,palette([0x558138,0x467444,0x84963b,0x538e42]),level);
+        if(!pads.length)lily(x,y+.014,z,.86,random()<.34);
+        pads.push({x,z,r});
+      }
+    }
+    if(P.length)return bed('Pond · rushes and floating leaves');
+  }
+  // One draw per nearby patch. Build at most one new bed each frame and
+  // keep it cached a little beyond the fade distance during a fly-by.
+  const ponds=(land.ponds||[]).map(pond=>({pond,mesh:null}));
   return {update(camera){
     const reach=198*foliageUniforms.elderReach.value;
+    let nearest,best=(reach+15)**2;
+    const eye=camera.position;
+    for(const site of ponds){
+      const {pond,mesh}=site;
+      const d2=(pond.x-eye.x)**2+(pond.z-eye.z)**2+(pond.level-eye.y)**2;
+      if(mesh&&d2>(reach+70)**2){
+        scene.remove(mesh);beds.splice(beds.indexOf(mesh),1);
+        mesh.geometry.dispose();site.mesh=null;
+      }else if(!mesh&&!site.bare&&d2<best){nearest=site;best=d2;}
+    }
+    if(nearest){
+      nearest.mesh=plantPond(nearest.pond);
+      nearest.bare=!nearest.mesh;
+    }
     for(const m of beds){
       const {center,radius}=m.geometry.boundingSphere;
       const distance=m.material===mat?reach:199;

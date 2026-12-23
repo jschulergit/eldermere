@@ -3,7 +3,7 @@ import {weavePlants,foliageUniforms} from './foliage.js';
 
 // Clearings for fallen timber, tagged by the position of the broken end,
 // direction along the trunk, length and radius.
-const clearings=[
+export const clearings=[
   [118.2,6.55,3.44,3.77,.43],[109,-13.5,2.13,4.8,.35],[108.4,76.9,2.9,3.7,.32],
   [92,-2.4,.6,4.4,.36],[-219,53,2.42,4,.39],[-195,-46,.5,4.5,.31],
   [106,-171,.86,4.2,.48],[-271,-264,-.38,5.2,.51],[53,110,1.6,3.6,.36],

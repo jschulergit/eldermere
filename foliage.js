@@ -5,7 +5,8 @@ import * as T from 'three';
 // follow the solar clock, even when the user is scrubbing through the day.
 export const foliageUniforms={
   elderClock:{value:0}, elderSun:{value:new T.Vector3()}, elderEye:{value:new T.Vector3()},
-  elderDay:{value:1}, elderDew:{value:0}, elderReach:{value:1}
+  elderDay:{value:1}, elderDew:{value:0}, elderReach:{value:1},
+  animalEye:{value:new T.Vector4()}
 };
 const smooth=T.MathUtils.smoothstep;
 export function updateFoliage(camera,light,hour,clock,quality,dt){

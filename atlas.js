@@ -65,7 +65,7 @@ export function overBridge(p,floor){
   return floor;
 }
 
-export function merchantMap(visit){
+export function merchantMap(visit,woodland,animalStops){
   const el=id=>document.getElementById(id);
   const params=new URLSearchParams(location.search);
   if(params.has('above'))el('townAngle').value=el('bridgeAngle').value='above';
@@ -73,6 +73,49 @@ export function merchantMap(visit){
   const chart=el('chart'),layer=el('merchant');
   const tabs=[...document.querySelectorAll('[data-layer]')];
   const pins=[];
+  const map=el('habitats'),ctx=map.getContext('2d'),scale=1200/2560;
+  const watch=a=>visit(animalStops.find(s=>s[4]===a.species),a);
+  for(const spot of animalStops){
+    const list=woodland.byType[spot[4]];
+    const button=document.createElement('button');
+    const dot=document.createElement('i'),count=document.createElement('small');
+    dot.style.background=list[0].spec.color;count.textContent=list.length;
+    button.append(dot,spot[0],count);button.onclick=()=>visit(spot);
+    el('animalViews').append(button);
+  }
+  for(const b of document.querySelectorAll('#encounters button,#herdViews button'))b.onclick=()=>watch(woodland.selectEvent(b.value));
+  function drawAnimals(){
+    ctx.clearRect(0,0,1200,1200);
+    const life=woodland.life;
+    el('localCount').textContent=life.animals.length+' active nearby · '+life.records.length.toLocaleString()+' across the islands';
+    // The quiet dots are last-known locations. Picking one brings the
+    // camera there before the local simulation resumes.
+    ctx.globalAlpha=.55;
+    for(const a of life.records){
+      if(a.live)continue;
+      ctx.fillStyle=a.spec.color;
+      ctx.beginPath();ctx.arc(600+a.x*scale,600+a.z*scale,3.5,0,Math.PI*2);ctx.fill();
+    }
+    ctx.globalAlpha=1;
+    for(const a of woodland.life.animals){
+      const x=600+a.x*scale,y=600+a.z*scale;
+      ctx.fillStyle=a.spec.color;ctx.lineWidth=1.55;ctx.strokeStyle='#10221d';
+      ctx.beginPath();ctx.arc(x,y,woodland.focus===a?10:5.1,0,Math.PI*2);ctx.fill();ctx.stroke();
+    }
+  }
+  map.onclick=e=>{
+    const r=map.getBoundingClientRect(),x=((e.clientX-r.left)/r.width-.5)*2560,z=((e.clientY-r.top)/r.height-.5)*2560;
+    let best,distance=(13*2560/r.width)**2;
+    for(const record of woodland.life.records){
+      const a=record.live||record;
+      const d=(a.x-x)**2+(a.z-z)**2;
+      if(d<distance){best=a;distance=d;}
+    }
+    if(best){e.stopPropagation();watch(best);}
+  };
+  let repaint;
+  function stopDrawing(){clearInterval(repaint);}
+  el('panel').addEventListener('close',stopDrawing);
   // The original riverfront, six-arch bridge and mill lanes close the
   // central link between the surveyed eastern and western roads.
   const old=[
@@ -105,6 +148,10 @@ export function merchantMap(visit){
     });
   }
   function show(key){
+    stopDrawing();
+    if(key==='animals'){
+      drawAnimals();repaint=setInterval(drawAnimals,300);
+    }
     el('atlas').dataset.layer=key;
     for(const t of tabs){
       const active=t.dataset.layer===key;
@@ -113,9 +160,10 @@ export function merchantMap(visit){
     }
     for(const [pin,k] of pins)pin.hidden=k!==key;
     el('mapHint').textContent=key==='places'?'Select a viewpoint or click anywhere on the map to fly there.':
+      key==='animals'?'Bright dots are active. Select a dim dot to visit its area. Press V to switch animals.':
       key==='towns'?'Pick a view and a town. Gold lines follow the merchant roads.':'Pick a view and a bridge. Blue spans join the merchant roads.';
   }
   for(const t of tabs)t.onclick=()=>show(t.dataset.layer);
   show('places');
-  return spot=>show(townStops.includes(spot)?'towns':bridgeStops.includes(spot)?'bridges':'places');
+  return spot=>show(townStops.includes(spot)?'towns':bridgeStops.includes(spot)?'bridges':animalStops.includes(spot)?'animals':'places');
 }

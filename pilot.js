@@ -1,5 +1,6 @@
 import * as T from 'three';
 import {townStops,bridgeStops,merchantMap,overBridge,visitView} from './atlas.js';
+import {animalStops} from './wildwood.js';
 const V=T.Vector3,el=id=>document.getElementById(id),clamp=T.MathUtils.clamp;
 const landmarks=[
   ['Crown Vale',[69,81,261],[-18,46,-32],[.535,.675]],
@@ -21,7 +22,9 @@ const flora=[
   ['Fallen Oak',[117.8,27.64,8.78],[116.9,27.11,6.26],null,'woodland'],
   ['Ivy Tower',[320,53.6,161],[312,57,145],null,'ivy'],
   ['Heather Ridge',[309,76.6,-390],[-135,32,-105],null,'heather'],
-  ['Thrift Point',[198,8.86,918],[176,4,931],null,'coast']
+  ['Thrift Point',[198,8.86,918],[176,4,931],null,'coast'],
+  ['Meadow Pond',[388.93,42.95,-127.54],[386.25,40.65,-120],null,'pond'],
+  ['Deer Pond',[-196.13,32.07,780.87],[-197.5,28.93,788.75],null,'deerpond']
 ];
 const village=[
   ['Stone Lane',[-115.3,6.28,40.08],[-118.8,6.03,34.25],null,'walls'],
@@ -31,13 +34,13 @@ const village=[
   ['Grape Walk',[-121.27,6.47,45.74],[-121.27,6.95,33],null,'grapes'],
   ['Priory Roses',[-153.37,6.62,45.43],[-153.68,8.73,35.6],null,'rosarium']
 ];
-const places=[...landmarks,...flora,...village],spots=[...places,...townStops,...bridgeStops];
+const places=[...landmarks,...flora,...village],spots=[...places,...townStops,...bridgeStops,...animalStops];
 const route=[
 [69,81,261,-18,46,-32],[32,57,231,-65,33,-22],[-4,33,172,-49,22,-13],[5,21,106,-36,16,-50],[-5,20,29,-91,36,-97],[-12,47,-46,-130,68,-96],[-51,76,-129,-130,78,-117],[-101,90,-201,-124,70,-89],[-208,127,-213,-25,42,-109],[-278,154,-301,62,61,-334],[-218,129,-443,11,37,-491],[-69,49,-478,168,36,-390],[62,28,-406,118,35,-244],[112,47,-285,156,58,-101],[185,101,-151,166,54,-3],[243,79,-39,146,34,17],[252,76,51,102,26,11],[196,71,136,34,22,51],[113,65,205,-41,32,27]
 ];
 const line=ix=>new T.CatmullRomCurve3(route.map(r=>new V(...r.slice(ix,ix+3))),true);
 const posPath=line(0),lookPath=line(3);
-export function pilot(canvas,camera,land,refresh,time){
+export function pilot(canvas,camera,land,refresh,time,woodland){
   const panel=el('panel'),hud=el('hud'),fov=el('fov'),speed=el('speed');
   let index=0,drag=false,tour=false,at=0,timeout,heading=0,free=false,lastSegment=-1;
   const keys=new Set(),velocity=new V(),target=new V(),dir=new V(),right=new V(),look=new V(),axis=new V(0,1,0),cameraUp=new V();
@@ -52,7 +55,7 @@ export function pilot(canvas,camera,land,refresh,time){
   function name(){
     const overKeep=at*route.length>=4&&at*route.length<9;
     el('place').textContent=free?'Free flight':overKeep?'High Keep':spots[index][0];
-    const group=collection(),label=group===townStops?el('townAngle').selectedOptions[0].text:group===bridgeStops?el('bridgeAngle').selectedOptions[0].text:index===6||index===7?'Interior':'Viewpoint';
+    const group=collection(),label=group===animalStops?'Wildlife':group===townStops?el('townAngle').selectedOptions[0].text:group===bridgeStops?el('bridgeAngle').selectedOptions[0].text:index===6||index===7?'Interior':'Viewpoint';
     el('eyebrow').textContent=tour?'Guided flight':at?'Flight paused':free?'Eldermere':label+'  ·  '+String(group.indexOf(spots[index])+1).padStart(2,'0')+' / '+group.length;
   }
   function setTour(active){
@@ -61,20 +64,26 @@ export function pilot(canvas,camera,land,refresh,time){
     el('tour').querySelector('use').setAttribute('href',active?'#pause':'#play');
   }
   function manual(){
+    if(woodland.focus)woodland.release();
     if(tour)setTour(false);
     at=0;
     if(!free){free=true;name();}
   }
   function collection(){
-    return townStops.includes(spots[index])?townStops:bridgeStops.includes(spots[index])?bridgeStops:places;
+    return townStops.includes(spots[index])?townStops:bridgeStops.includes(spots[index])?bridgeStops:animalStops.includes(spots[index])?animalStops:places;
   }
   function adjacent(delta){
     const group=collection(),i=group.indexOf(spots[index]);
     jump(spots.indexOf(group[(i+group.length+delta)%group.length]));
   }
-  function jump(n){
+  function jump(n,individual){
     index=(n+spots.length)%spots.length;
     free=false;at=0;setTour(false);
+    if(collection()===animalStops){
+      woodland.observe(camera,spots[index][4],individual);
+      refresh();return;
+    }
+    woodland.release();
     const [p,focus]=visitView(spots[index]);
     camera.position.fromArray(p);
     if(!p[1])camera.position.y=land.heightAt(p[0],p[2])+1.9;
@@ -110,7 +119,7 @@ export function pilot(canvas,camera,land,refresh,time){
   el('timeToggle').onclick=()=>note(time.toggleTime());
   el('cycleToggle').onclick=()=>note(time.toggleAuto());
   el('tour').onclick=fly;el('prev').onclick=()=>adjacent(-1);el('next').onclick=()=>adjacent(1);
-  const showLayer=merchantMap(spot=>{jump(spots.indexOf(spot));close();});
+  const showLayer=merchantMap((spot,animal)=>{jump(spots.indexOf(spot),animal);close();},woodland,animalStops);
   places.forEach(([title,p,f,xy,slug],i)=>{
     const b=document.createElement('button');
     b.textContent=xy||slug?title:((i+1)%10)+'  ·  '+title;
@@ -166,6 +175,11 @@ export function pilot(canvas,camera,land,refresh,time){
     if(e.code==='KeyM')open('atlas');
     if(e.code==='KeyN')note(time.toggleTime());
     if(e.code==='KeyT')note(time.toggleAuto());
+    if(e.code==='KeyP')woodland.display.toggle();
+    if(e.code==='KeyV'){
+      if(woodland.focus){woodland.nextAnimal(camera);refresh();}
+      else jump(spots.indexOf(animalStops[0]));
+    }
     if(e.code==='Slash')open('controls');
     if(e.code==='KeyF')fullscreen();
     if(e.code==='KeyG')fly();
@@ -177,8 +191,10 @@ export function pilot(canvas,camera,land,refresh,time){
   });
   window.addEventListener('keyup',e=>keys.delete(e.code));
   function clearInput(){drag=false;keys.clear();velocity.setScalar(0);}
-  const start=location.hash==='#grove'?9:Math.max(0,spots.findIndex(s=>s[4]&&s[4]===location.hash.slice(1)));
-  jump(start);
+  const hash=location.hash.slice(1);
+  const subject=['waterhole','berries','pursuit','herd','stags'].includes(hash)?woodland.selectEvent(hash):null;
+  const start=hash==='grove'?9:Math.max(0,spots.findIndex(s=>s[4]&&s[4]===(subject?.species||hash)));
+  jump(start,subject);
   const key=k=>Number(keys.has(k));
   function step(dt){
     if(panel.open)return;
@@ -193,7 +209,7 @@ export function pilot(canvas,camera,land,refresh,time){
       }
       posPath.getPoint(at,p);lookPath.getPoint(at,look);
       p.y=Math.max(p.y,land.heightAt(p.x,p.z)+20);camera.lookAt(look);
-    }else{
+    }else if(!woodland.focus){
       rotations(dt*1.2*(key('ArrowLeft')-key('ArrowRight')),dt*(key('ArrowUp')-key('ArrowDown')));
       camera.getWorldDirection(dir);right.crossVectors(dir,axis).normalize();
       const boost=key('ShiftLeft')||key('ShiftRight');
@@ -211,7 +227,7 @@ export function pilot(canvas,camera,land,refresh,time){
       velocity.lerp(target,1-Math.exp(-dt*(9.2+6.*roomWeight)));
       p.addScaledVector(velocity,dt);
       p.x=clamp(p.x,-2250,2250);p.z=clamp(p.z,-2250,2250);
-      let floor=Math.max(0,land.heightAt(p.x,p.z))+.95;
+      let floor=Math.max(land.pondLevelAt(p.x,p.z),land.heightAt(p.x,p.z))+.95;
       if(nave<=0)floor=Math.max(floor,6.57+.5*T.MathUtils.smoothstep(21-p.z,0,1.5));
       if(hall<=0)floor=Math.max(floor,52.38+.54*T.MathUtils.smoothstep(-107-p.z,0,1.5));
       if(Math.abs(p.z-53)<4.8&&p.x>-49&&p.x<47&&p.y>4.5)floor=Math.max(floor,7.42-.0005*p.x*p.x);
@@ -221,5 +237,5 @@ export function pilot(canvas,camera,land,refresh,time){
     el('ruler').style.transform='translate3d('+(-heading*2.8).toFixed(2)+'px,0,0)';
   }
   // Exercise both close and landscape render paths before showing the scene.
-  return {step,clearInput,alternate:()=>jump(start===9?0:9),restore:()=>jump(start)};
+  return {step,clearInput,alternate:()=>jump(start===9?0:9),restore:()=>jump(start,subject)};
 }

@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {landData,terrain} from './terrain.js';
+import {landData,terrain,terrainMaps} from './terrain.js';
 import {createEcology} from './ecology.js';
 import {updateFoliage} from './foliage.js';
 import {createSky,water} from './water.js';
@@ -17,6 +17,7 @@ import {createRoses} from './roses.js';
 import {createPlanters} from './planters.js';
 import {createUnderwood,woodlandFloor} from './underwood.js';
 import {createWildlife} from './wildlife.js';
+import {createWoodland} from './wildwood.js';
 import {pilot} from './pilot.js';
 import {createLighting,timeControls} from './daylight.js';
 import {optics} from './optics.js';
@@ -73,7 +74,7 @@ async function run(){
   thickets(land,ecology);
   streetTrees(towns,land);
   const trees=createForest(scene,land.trees);
-  const groundWait=terrain(scene,land);
+  const groundWait=terrainMaps();
   await stage(42,'Raising the keep');
   const keep=buildArchitecture(scene,land.heightAt);
   const residents=townsfolk(scene,[
@@ -83,11 +84,14 @@ async function run(){
   const church=createChurch(scene);
   const harbour=createHarbour(scene,land.heightAt,keep.wood);
   const margins=fields(scene,land,ecology);
-  const meadow=createMeadow(scene,woodlandFloor(land.surfaceAt),ecology);
   const wildlife=createWildlife(scene,land.surfaceAt);
-  const [ground,sky]=await Promise.all([groundWait,skyWait,trees.ready,keep.ready,church.ready]);
+  const [maps,sky]=await Promise.all([groundWait,skyWait,trees.ready,keep.ready,church.ready]);
   await stage(66,'Tracing the waterways');
-  const rocks=createRocks(scene,land,ground);
+  const rocks=createRocks(scene,land,{maps});
+  await stage(71,'Finding woodland trails');
+  const woodland=createWoodland(scene,land,ecology,rocks);
+  const ground=terrain(scene,land,maps);
+  const meadow=createMeadow(scene,woodlandFloor(woodland.surfaceAt),ecology);
   const wetlands=createWetlands(scene,land,ground);
   const grove=createGrove(scene,land);
   const gardens=createGardens(scene,land);
@@ -145,7 +149,7 @@ async function run(){
   }
   const refresh=()=>{dirty=true;};
   const time=timeControls(refresh);
-  const motion=pilot(canvas,camera,land,refresh,time);
+  const motion=pilot(canvas,camera,land,refresh,time,woodland);
   let rendering,resizePending=false;
   const canRender=()=>!document.hidden&&document.hasFocus();
   window.addEventListener('resize',()=>{
@@ -173,20 +177,21 @@ async function run(){
     // and reflection cadence when the camera is still.
     sun.position.copy(sun.target.position).addScaledVector(light.key,1800);
   };
-  let clock=9,prev=performance.now(),lastFps=prev,frames=0,total=0;
+  let clock=9,prev=performance.now(),lastFps=prev,frames=0,total=0,warming=false;
   function frame(now){
     const dt=Math.min(.055,Math.max(0,(now-prev)/1000));prev=now;
     if(el('animate').checked)clock+=dt;
     motion.step(dt);
-    cameraRange(camera,land);
-    camera.updateMatrixWorld();
     const hour=time.sample();
     light.update(hour);
-    const reach=updateFoliage(camera,light,hour,clock,quality,dt);
     const {warmth,night}=light;
+    if(!warming)woodland.update(camera,el('animate').checked?dt:0,hour,clock,quality,night,dt);
+    cameraRange(camera,land,!!woodland.focus);
+    camera.updateMatrixWorld();
+    const reach=updateFoliage(camera,light,hour,clock,quality,dt);
     updateSun();
     scene.fog.density=light.density*Math.min(1,285/Math.max(1,camera.position.y-88));
-    ground.update(camera,quality);trees.update(camera,clock,quality,night,dt);
+    ground.update(camera,quality);trees.update(camera,clock,quality,night,dt,el('paths').checked);
     wetlands.update(camera);
     grove.update(camera,trees.reach);
     gardens.update(camera);
@@ -209,9 +214,11 @@ async function run(){
     }
   }
   await stage(86,'Warming the light');
+  warming=true;
   motion.alternate();
   if(canRender())frame(performance.now());
   await stage(94,'Preparing the grove');
+  warming=false;
   motion.restore();
   if(canRender())frame(performance.now());
   if(shaderError)return;

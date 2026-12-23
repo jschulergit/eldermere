@@ -96,6 +96,28 @@ dialog:has(#atlas:not([hidden])){width:min(990px,calc(94vh + 184px),94vw);paddin
 #chart button{position:absolute;transform:translate(-50%,-50%);font-size:12px;background:#122627dc;color:var(--gold);border-radius:20px;padding:4px 9px;border:1px solid #efd49a8a;white-space:nowrap}
 #chart button:hover{background:#5e5337}
 #atlas{position:relative}
+#habitats,#observerInfo,#atlas[data-layer=animals] #pins,#atlas[data-layer=animals] #chart .landmark{display:none}
+#atlas[data-layer=animals] #habitats{display:block;position:absolute;inset:0;width:100%;height:100%;cursor:crosshair}
+#animalViews{display:grid;gap:4px;margin-bottom:8px}
+#animalViews button{display:flex;justify-content:flex-start;gap:10px;padding:3px 12px;min-height:clamp(27px,4.5vh,42px);font-size:14px}
+#herdViews{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin:4px 0 15px}
+#herdViews button{background:#e6c58e15;border-color:#efdbaf64;color:var(--gold);min-height:31px}
+#herdViews button:hover{background:#e6c58e33;border-color:var(--gold)}
+#animalViews small{margin-left:auto;color:#ecedddac;font-variant-numeric:tabular-nums}
+#animalViews i,#pathKey i{display:inline-block;height:9px;width:9px;border-radius:50%}
+#encounters{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;margin-bottom:16px}
+#encounters button{min-height:32px;color:var(--gold)}
+#animals p{font-size:12px;margin:1px 0;font-variant-numeric:tabular-nums}
+#animals label{padding-top:10px;border-top:1px solid #ffffff2b}
+#paths{width:17px;height:17px}
+.observing #observerInfo{display:flex;align-items:center;gap:14px;margin:0 0 14px 2px;color:#fff9de;font-size:13px}
+#observerInfo span{letter-spacing:.03em}
+#behavior{background:#152c26bd;border:1px solid #eee6ba57;border-radius:16px;font-size:14px;font-weight:500;padding:6px 13px}
+#pathKey{position:absolute;top:88px;right:var(--side);padding:10px 16px;border-radius:10px;background:#0c1f23e8;color:var(--ivory);font-size:12px}
+#pathKey i:first-of-type{background:#5edd94}
+#pathKey i:nth-of-type(2){background:#f37567}
+#pathKey i:last-of-type{background:#ffcf5a}
+#pathKey kbd{display:inline-grid;margin:0 0 0 4px;padding:0;min-width:20px;height:20px}
 .mapTabs{display:flex;position:absolute;right:44px;top:0;gap:3px;padding:3px;border:1px solid #ebdca434;border-radius:10px;background:#0c1b1b88}
 .mapTabs button{padding:7px 15px;border-radius:7px;font-size:13px;border:0;background:transparent;color:var(--ivory);font-weight:500}
 .mapTabs [aria-pressed=true]{color:#172626;background:var(--gold)}

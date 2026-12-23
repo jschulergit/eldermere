@@ -117,7 +117,8 @@ function transitionMask() {
 const beginFade = `
   uniform vec3 arbObserver;
   uniform float arbReach;
-  varying vec3 vArborCut;
+  uniform float arbTrail;
+  varying vec4 vArborCut;
   float arbFade(float distanceToEye, float radius) {
     return smoothstep(.82,1.18,distanceToEye/radius);
   }
@@ -126,7 +127,7 @@ const beginFade = `
   }
 `;
 const rankMask = `
-  varying vec3 vArborCut;
+  varying vec4 vArborCut;
   uniform sampler2D arbMask;
   float arbRank(vec2 pixel) {
     float seed=floor(vArborCut.z+.5);
@@ -136,6 +137,7 @@ const rankMask = `
 `;
 const fadeTest = `
   #include <alphatest_fragment>
+  if(vArborCut.w>0.)discard;
   if (vArborCut.x>.00001 || vArborCut.y<.99999) {
     float threshold=arbRank(gl_FragCoord.xy);
     if (threshold<vArborCut.x || threshold>=vArborCut.y) discard;
@@ -143,6 +145,9 @@ const fadeTest = `
 `;
 const branchFade = `
   vec3 root = instanceMatrix[3].xyz;
+  // In the path inspector retain trunks as obstacle markers, cutting away
+  // the local canopy so the observer can see the ground under the trees.
+  vArborCut.w=arbTrail>0.&&distance(root.xz,arbObserver.xz)<37.?position.y*instanceMatrix[1].y-1.75:-1.;
   vec3 center = root + vec3(0.,.5 * instanceMatrix[1].y,0.);
   float d = distance(arbObserver,center) / arbReach;
   float twigFade = arbFade(d,arbBand.x);
@@ -156,11 +161,11 @@ const branchFade = `
     float stemFade=arbFade(length(dc)/arbReach,tight);
   #endif
   #ifdef ARBOR_NEAR
-    vArborCut = vec3(twigFade,flex<0.?stemFade:1.,arbSeed(root));
+    vArborCut.xyz = vec3(twigFade,flex<0.?stemFade:1.,arbSeed(root));
   #elif defined(ARBOR_CLOSE)
-    vArborCut = vec3(stemFade,1.,arbSeed(root));
+    vArborCut.xyz = vec3(stemFade,1.,arbSeed(root));
   #else
-    vArborCut = vec3(arbFade(d,arbBand.y),twigFade,arbSeed(root));
+    vArborCut.xyz = vec3(arbFade(d,arbBand.y),twigFade,arbSeed(root));
   #endif
   #ifdef ARBOR_LIT
     #ifdef ARBOR_CLOSE
@@ -274,7 +279,7 @@ const canopyProjection = `
   vec3 center = root + vec3(0.,.5 * instanceMatrix[1].y,0.);
   float d = distance(arbObserver,center) / arbReach;
   float altitudeFade = arbFade(d,treeInfo.y);
-  vArborCut = vec3(0.,altitudeFade,arbSeed(root));
+  vArborCut = vec4(0.,altitudeFade,arbSeed(root),arbTrail>0.&&distance(root.xz,arbObserver.xz)<37.?1.:-1.);
   vec3 look = isOrthographic
     ? vec3(viewMatrix[0].z, viewMatrix[1].z, viewMatrix[2].z)
     : normalize(cameraPosition - center);
@@ -538,6 +543,7 @@ export function createForest(scene, trees) {
     arbRelief: { value: null },
     arbPores: { value: null },
     arbObserver: { value: new THREE.Vector3(1e6,1e6,1e6) },
+    arbTrail: { value: 0 },
     arborNormalMap: { value: null }
   };
   let refresh,oakBark;
@@ -641,7 +647,8 @@ export function createForest(scene, trees) {
     ready,
     get oakBark(){return oakBark;},
     get reach(){return uniforms.arbReach.value;},
-    update(camera, timeSeconds, quality = 1, night=0, dt=1/60) {
+    update(camera, timeSeconds, quality = 1, night=0, dt=1/60, inspect=false) {
+      uniforms.arbTrail.value=inspect?1:0;
       uniforms.arbNight.value=night;
       uniforms.arbTime.value = timeSeconds;
       uniforms.arbObserver.value.copy(camera.position);

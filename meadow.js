@@ -175,7 +175,7 @@ function foliageMaterial() {
   m.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, foliageUniforms)
     const varyings='varying vec3 vFescueRest; varying vec2 vFescueLight;\n'
-    shader.vertexShader = windGLSL + varyings + shader.vertexShader.replace('#include <common>', `
+    shader.vertexShader = windGLSL + 'uniform vec4 animalEye;\n' + varyings + shader.vertexShader.replace('#include <common>', `
       #include <common>
       attribute vec4 rootSize;
       attribute vec4 rotationColor;
@@ -209,6 +209,14 @@ function foliageMaterial() {
       }
       vColor.xyz *= rotationColor.w;
     `).replace('#include <begin_vertex>', `
+      // Bend foreground blades along the animal camera's short sightline.
+      if(animalEye.w>.0){
+        vec2 view=animalEye.xz-elderEye.xz;
+        vec2 delta=rootSize.xz-elderEye.xz;
+        float segment=clamp(dot(delta,view)/max(.01,dot(view,view)),0.,1.);
+        float space=smoothstep(.14,.44,length(delta-segment*view));
+        sprig.y*=mix(.18,1.,space);
+      }
       vec3 transformed = rootSize.xyz + sprig * (rootSize.w * open);
     `)
     shader.fragmentShader = lightGLSL + varyings + shader.fragmentShader.replace('#include <normal_fragment_begin>', `

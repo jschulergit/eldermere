@@ -94,6 +94,40 @@ function ripples(){
   map.minFilter=T.LinearMipmapLinearFilter;map.magFilter=T.LinearFilter;map.needsUpdate=true;
   return map;
 }
+// Every water triangle follows the ground's diagonal. Signed depth is
+// interpolated on that same triangle, so the edge meets the real bank.
+function pondSurface(scene,data,u){
+  const positions=[],depths=[],indices=[];
+  for(const p of data.ponds){
+    for(const k of p.cells){
+      const i=depths.length;
+      for(const v of [k,k+1,k+2049,k+2050]){
+        positions.push((v%2049-1024)*1.25,p.level,(Math.floor(v/2049)-1024)*1.25);
+        depths.push(p.level-(data.h[v]/128-64));
+      }
+      indices.push(i,i+2,i+1,i+1,i+2,i+3);
+    }
+  }
+  const geo=new T.BufferGeometry();
+  geo.setAttribute('position',new T.Float32BufferAttribute(positions,3));
+  geo.setAttribute('bedDepth',new T.Float32BufferAttribute(depths,1));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  // Alpha reveals the bed while depth keeps contact shadows on the surface.
+  const material=new T.MeshLambertMaterial({transparent:true,depthWrite:true});
+  material.onBeforeCompile=s=>{
+    Object.assign(s.uniforms,u);
+    s.vertexShader='attribute float bedDepth; varying float depthToBed; varying vec3 waterP;\n'+
+      s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n waterP=position;depthToBed=bedDepth;');
+    s.fragmentShader=pondLib+s.fragmentShader
+      .replace('#include <shadowmap_pars_fragment>','#include <shadowmap_pars_fragment>\n#include <shadowmask_pars_fragment>')
+      .replace('#include <opaque_fragment>',pondColor+'\n#include <opaque_fragment>');
+  };
+  const mesh=new T.Mesh(geo,material);
+  mesh.name='Upland ponds';mesh.receiveShadow=true;mesh.renderOrder=4;
+  scene.add(mesh);
+  return mesh;
+}
 export function water(scene,data,light,buffers){
   const mirror=new T.PerspectiveCamera(), vp=new T.Matrix4(),dir=new V();
   setDepthMode(mirror,buffers.reversed);
@@ -115,25 +149,25 @@ export function water(scene,data,light,buffers){
   const mesh=new T.Mesh(surface,mat);
   mesh.receiveShadow=true;mesh.renderOrder=5;scene.add(mesh);
   const plane=new T.Plane(),clip=new T.Vector4(),q=new T.Vector4();
+  // A single small reflection target follows the nearest visible pond.
+  // Other ponds use sky colour and shadowed shallows, with no extra pass.
+  const poolRT=new T.WebGLRenderTarget(400,240,{type:buffers.color,depthTexture:new T.DepthTexture(400,240,buffers.depth)});
+  const poolVP=new T.Matrix4(),poolCenter=new T.Vector3(),poolBlend={value:0};
+  const ponds=pondSurface(scene,data,{...u,reflection:{value:poolRT.texture},mirrorVP:{value:poolVP},
+    poolCenter:{value:poolCenter},poolBlend});
+  const bounds=new T.Sphere(new V(),10),frustum=new T.Frustum(),projection=new T.Matrix4();
+  let last=null;
   const skip=['Ground cover','Wildlife','Small stones','Riparian grass'].map(name=>scene.getObjectByName(name)).filter(Boolean);
   let frame=0;
-  return {
-    resize(width,height,quality){
-      const f=Math.min([620,940,1400][quality]/width,.8);
-      rt.setSize(Math.round(width*f),Math.round(height*f));
-    },
-    update(renderer,cam,t,warmth,quality,force,night){
-      u.night.value=night;
-      u.clock.value=t;u.gold.value=warmth;
-      if(++frame%[3,2,1][quality]&&!force&&frame>1)return;
-      mirror.position.copy(cam.position);mirror.position.y*=-1;
+  function reflectScene(renderer,cam,level,target,transform){
+      mirror.position.copy(cam.position);mirror.position.y=2*level-cam.position.y;
       cam.getWorldDirection(dir);dir.y*=-1;
       mirror.lookAt(dir.add(mirror.position));
       mirror.updateMatrixWorld();
       mirror.projectionMatrix.copy(cam.projectionMatrix);
-      vp.multiplyMatrices(mirror.projectionMatrix,mirror.matrixWorldInverse);
+      transform.multiplyMatrices(mirror.projectionMatrix,mirror.matrixWorldInverse);
       // Oblique near clip plane discards the submerged side of the terrain.
-      plane.setComponents(0,1,0,.035).applyMatrix4(mirror.matrixWorldInverse);
+      plane.setComponents(0,1,0,.035-level).applyMatrix4(mirror.matrixWorldInverse);
       clip.set(plane.normal.x,plane.normal.y,plane.normal.z,plane.constant);
       const e=mirror.projectionMatrix.elements;
       // Unproject the far clip corner. Under reversed Z the near plane
@@ -145,13 +179,79 @@ export function water(scene,data,light,buffers){
         e[2]=clip.x;e[6]=clip.y;e[10]=clip.z+(buffers.reversed?-1:1);e[14]=clip.w;
       }
       mirror.projectionMatrixInverse.copy(mirror.projectionMatrix).invert();
-      mesh.visible=false;
+      mesh.visible=ponds.visible=false;
       const vis=skip.map(o=>o.visible);skip.forEach(o=>o.visible=false);
-      renderer.setRenderTarget(rt);renderer.render(scene,mirror);renderer.setRenderTarget(null);
-      mesh.visible=true;skip.forEach((o,i)=>o.visible=vis[i]);
+      renderer.setRenderTarget(target);renderer.render(scene,mirror);renderer.setRenderTarget(null);
+      mesh.visible=ponds.visible=true;skip.forEach((o,i)=>o.visible=vis[i]);
+  }
+  return {
+    resize(width,height,quality){
+      const f=Math.min([620,940,1400][quality]/width,.8);
+      rt.setSize(Math.round(width*f),Math.round(height*f));
+      const w=Math.min([300,520,780][quality],width);
+      poolRT.setSize(w,Math.max(1,Math.round(height*w/width)));
+    },
+    update(renderer,cam,t,warmth,quality,force,night){
+      u.night.value=night;
+      u.clock.value=t;u.gold.value=warmth;
+      const interval=[3,2,1][quality];
+      if(++frame%interval===0||force||frame===1)reflectScene(renderer,cam,0,rt,vp);
+      let chosen=null,best=48*48;
+      frustum.setFromProjectionMatrix(projection.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse),cam.coordinateSystem,buffers.reversed);
+      for(const p of data.ponds){
+        bounds.center.set(p.x,p.level,p.z);
+        const d=bounds.center.distanceToSquared(cam.position);
+        if(d<best&&cam.position.y>p.level&&frustum.intersectsSphere(bounds)){chosen=p;best=d;}
+      }
+      poolBlend.value=chosen?1-T.MathUtils.smoothstep(Math.sqrt(best),26,48):0;
+      if(chosen&&(chosen!==last||force||(frame+1)%interval===0)){
+        poolCenter.set(chosen.x,chosen.level,chosen.z);
+        reflectScene(renderer,cam,chosen.level,poolRT,poolVP);
+      }
+      last=chosen;
     }
   };
 }
+const pondLib=`
+varying float depthToBed;
+varying vec3 waterP;
+uniform sampler2D waves,reflection;
+uniform vec3 sun,moon,poolCenter;
+uniform float clock,gold,night,poolBlend;
+uniform mat4 mirrorVP;
+`;
+const pondColor=`
+ if(depthToBed<=0.) discard;
+ vec3 viewDir=normalize(cameraPosition-waterP);
+ vec2 p=waterP.xz;
+ vec3 a=texture2D(waves,p*vec2(.113,.226)-clock*vec2(.017,.024)).rgb-.5;
+ vec3 b=texture2D(waves,p.yx*.071+clock*vec2(.008,.016)).rgb-.5;
+ vec3 c=texture2D(waves,p*.42-clock*vec2(.019,-.021)).rgb-.5;
+ vec2 ripple=a.xy+b.yx*.83+c.xy*.46;
+ vec3 N=normalize(vec3(ripple.x*.125,1.,ripple.y*.132));
+ float grazing=1.-clamp(dot(viewDir,N),0.,1.);
+ float fresnel=.12+.85*pow(grazing,3.4);
+ float light=mix(.52,1.,getShadowMask());
+ float dep=max(0.,depthToBed+.056*a.z+.038*b.z);
+ vec3 pool=mix(vec3(.166,.232,.115),vec3(.011,.097,.088),smoothstep(.02,.76,dep));
+ pool*=light*(1.+.23*b.z+.16*a.z);
+ vec3 sky=mix(vec3(.41,.62,.79),vec3(.096,.263,.44),viewDir.y);
+ sky=mix(sky,vec3(.091,.155,.077),.79*smoothstep(.44,.99,grazing));
+ vec3 env=sky*mix(vec3(1.),vec3(1.19,.79,.54),gold)*mix(vec3(1.),vec3(.04,.072,.144),night);
+ if(poolBlend>0.&&distance(waterP,poolCenter)<12.){
+   vec4 proj=mirrorVP*vec4(waterP,1.);
+   vec2 uv=.5+.5*proj.xy/proj.w+ripple*vec2(.018,.033);
+   vec3 mirrored=texture2D(reflection,clamp(uv,.001,.999)).rgb;
+   env=mix(env,mirrored,poolBlend);
+ }
+ float spec=clamp(dot(N,normalize(viewDir+sun)),0.,1.);
+ float glow=clamp(dot(N,normalize(viewDir+moon)),0.,1.);
+ pool*=mix(vec3(1.),vec3(.065,.112,.217),night);
+ outgoingLight=mix(pool,env,fresnel);
+ outgoingLight+=vec3(1.,.91,.72)*light*(1.-night)*smoothstep(.01,.18,sun.y)*(3.9*pow(spec,1360.)+.31*pow(spec,154.));
+ outgoingLight+=vec3(.51,.74,1.)*light*night*smoothstep(.02,.13,moon.y)*pow(glow,851.);
+ diffuseColor.a=smoothstep(0.,.045,depthToBed)*mix(.14+.78*fresnel,.992,1.-exp(-dep*4.2));
+`;
 const waterLib=`
 varying vec3 waterP;
 uniform highp sampler2D heightAtlas;

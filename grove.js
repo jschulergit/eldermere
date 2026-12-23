@@ -4,7 +4,7 @@ import {treeInstances} from './forest.js';
 // Individually sited trees along the river, over the uplands and at the ruins.
 // Each entry is [east, south, height in metres, yaw, optional crown width].
 // A willow's main fork leans along its local +X, out over the water.
-const stands={
+export const stands={
   willow:[[-35,72,12.4,-.24],[35.8,66,11,2.91],[-19,104,9.2,-.4],[22,10,14.5,3.48],
     [74,-274,13.4,1.18],[163,-430,10.8,3.56],[-228,-287,14,.95],
     [-61,-261,9.1,1.54],[-33,-521,11,-1.9],[-277,-386,8.3,.36]],

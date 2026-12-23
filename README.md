@@ -16,6 +16,30 @@ node server.mjs 4196
 
 Open [Eldermere](http://127.0.0.1:4196/) or [start with the automatic day and night cycle](http://127.0.0.1:4196/?auto). On Windows, you can also double-click **Launch Eldermere.cmd**.
 
+## Watch the wildlife
+
+Fly down to [Meadow Pond](http://127.0.0.1:4196/#pond) or [Deer Pond](http://127.0.0.1:4196/#deerpond). The 65 ponds are cut into the terrain. Animals follow dry routes to the banks and lower their heads to drink.
+
+| [Meadow Pond](MeadowPond.jpg) | [Deer Pond](DeerPond.jpg) |
+| --- | --- |
+| ![Cattails and reflections in a meadow pond](MeadowPond.jpg) | ![A herd above the waterline](DeerPond.jpg) |
+
+Visit [goats in the mountain meadow](http://127.0.0.1:4196/#herd) or [deer grazing above the village](http://127.0.0.1:4196/#stags). Press **M** and choose **Wildlife** to find a herd or follow an individual. **V** switches to a [close-up](Billy.jpg). Wildlife loads in nearby sections and keeps its distance during free flight.
+
+| [Goat herd](GoatMeadow.jpg) | [Field deer](FieldDeer.jpg) |
+| --- | --- |
+| ![Goats grazing in a mountain meadow](GoatMeadow.jpg) | ![A herd of deer near the village](FieldDeer.jpg) |
+
+Start at [the water's edge](http://127.0.0.1:4196/#waterhole) to see other woodland wildlife. The [wildlife guide](Guide.md#wildlife) explains the controls, local simulation and how to inspect [a fox's route](http://127.0.0.1:4196/?paths#pursuit).
+
+![A stag drinking near the old stone bridge](Waterline.jpg)
+
+| [A woodland herd](Stag.jpg) | [Berry patches](Currants.jpg) | [Red squirrel](Squirrel.jpg) |
+| --- | --- | --- |
+| ![Deer in the riverside woods](Stag.jpg) | ![Boar feeding beside a berry bush](Currants.jpg) | ![Red squirrel among acorns](Squirrel.jpg) |
+
+The [grid preview](TrailGrid.jpg) shows how trees and water block a path. [A fox stalking a rabbit](Pursuit.jpg) shows the wider tracking camera. Run `node --test wildlife.test.mjs` to check the navigation and behavior tests.
+
 ## A market day in Eldermere
 
 Visit [Redford square](http://127.0.0.1:4196/#redford), [Little Wick's sheep pen](http://127.0.0.1:4196/?yard#littlewick) or the [arches at Longwater](http://127.0.0.1:4196/?above#longwater). Press **M** to choose **Towns** or **Bridges**. Pick a camera angle and a numbered pin, then use the arrows beside the location name to visit the next stop. The [guide to the merchant roads](Guide.md#merchant-roads) includes more routes.
@@ -43,6 +67,8 @@ Try [the meadow at 07:15](http://127.0.0.1:4196/?morning#flowers) to see backlit
 | T | Start or pause a full day and night every 10 minutes |
 | N | Switch between night and the previous daylight setting |
 | M | Open the map |
+| V | Watch deer or switch to another individual of the current species |
+| P | Toggle the A* grid and active wildlife paths |
 | 9 / 0 | Visit River Landing or Oak Grove |
 | H / F | Toggle the interface or fullscreen |
 

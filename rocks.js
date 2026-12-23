@@ -226,7 +226,7 @@ function scatter(land) {
     if(abs(x+31)<22+r && abs(z-89)<2.9+r) return;
     if(abs(x+9)<5+r && abs(z-89)<9+r) return;
     if(hypot(x-13,z-148)<11+r || hypot(x+91,z+380)<12+r) return;
-    list.push({x,y,z,id,matrix,color,near2:(size*29+6)**2,cut2:cut*cut,small:r<.64});
+    list.push({x,y,z,r,id,matrix,color,near2:(size*29+6)**2,cut2:cut*cut,small:r<.64});
     paints.add(x,z,y,r,b,ry,angle);
   }
   function slope(x,z,s=2.4) {
@@ -342,6 +342,6 @@ export function createRocks(scene,land,ground) {
       }
     }
   }
-  return {update};
+  return {update,obstacles:blocks.filter(b=>b.r>=.36)};
 }
 
