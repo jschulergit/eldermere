@@ -1,0 +1,559 @@
+// Sixteen matching trees. Close wood and folded leaves sit inside the
+// regular model range, followed by simpler branches and four baked views.
+// World convention: metres, Y up. All tree anchors are terrain coordinates.
+import * as THREE from 'three';
+import {barkAndLeafNormals,barkLibrary} from './bark.js';
+
+const MODEL_COUNT = 16;
+const base = new URL('./assets/arbor/', import.meta.url);
+const asset = path => new URL(path, base).href;
+
+function readTrees(bytes) {
+  let cursor = 0;
+  const data = new DataView(bytes);
+  const word = () => { const v = data.getUint32(cursor, true); cursor += 4; return v; };
+  if (word() !== MODEL_COUNT) throw new Error('Mismatched woodland geometry.');
+  return Array.from({ length: MODEL_COUNT }, () => {
+    // Both LODs share a vertex buffer; the simpler index skips stems,
+    // exposed roots and the central bend of each curved branch.
+    const vertices = word(), full = word(), reduced = word();
+    const array = new Float32Array(bytes, cursor, vertices * 12);
+    cursor += array.byteLength;
+    const buffer = new THREE.InterleavedBuffer(array, 12);
+    return [full, reduced].map(count => {
+      const g = new THREE.BufferGeometry();
+      for (const [name, size, offset] of [
+        ['position',3,0], ['normal',3,3], ['uv',2,6], ['color',3,8], ['flex',1,11]
+      ]) g.setAttribute(name, new THREE.InterleavedBufferAttribute(buffer, size, offset));
+      g.setIndex(new THREE.BufferAttribute(new Uint16Array(bytes, cursor, count), 1));
+      cursor += count * 2;
+      return g;
+    });
+  });
+}
+
+// Combine the two close meshes before upload so adding individual leaves
+// and their supporting twigs costs no extra draw call per species.
+function combineTree(wood,leaves,collars){
+  const a=wood.attributes.position.data.array,b=leaves.attributes.position.data.array;
+  const data=new Float32Array(a.length+b.length);
+  data.set(a);data.set(b,a.length);
+  const joined=new THREE.InterleavedBuffer(data,12);
+  const geo=new THREE.BufferGeometry();
+  for(const [name,att] of Object.entries(wood.attributes))
+    geo.setAttribute(name,new THREE.InterleavedBufferAttribute(joined,att.itemSize,att.offset));
+  const ia=wood.index.array,ib=leaves.index.array;
+  const offset=a.length/12;
+  const combined=new Uint16Array(ia.length+ib.length);
+  const joins=new Float32Array(data.length/3);
+  joins.set(collars);
+  geo.setAttribute('arbJoin',new THREE.BufferAttribute(joins,4));
+  if(data.length/12>65535)throw Error('Tree index overflow');
+  combined.set(ia);
+  for(let i=0;i<ib.length;i++)combined[ia.length+i]=ib[i]+offset;
+  geo.setIndex(new THREE.BufferAttribute(combined,1));
+  return geo;
+}
+
+// Seed a tileable void-and-cluster rank texture once. A blue-noise ordering
+// avoids regular bands of diagonal dots where tree silhouettes disagree.
+function transitionMask() {
+  const n=32, count=n*n, initial=count/8;
+  const touched=new Uint8Array(count), ranks=new Uint8Array(count);
+  const density=new Float64Array(count), kernel=[];
+  for(let y=-6;y<=6;y++) for(let x=-6;x<=6;x++){
+    kernel.push([x,y,Math.exp(-(x*x+y*y)/4.5)]);
+  }
+  function shift(index,sign){
+    const u=index%n, v=Math.floor(index/n);
+    touched[index]=sign>0?1:0;
+    for(const [x,y,w] of kernel) density[((u+x)&31)+((v+y)&31)*n]+=w*sign;
+  }
+  function peak(occupied){
+    const sign=occupied?1:-1;
+    let index=-1, score=-Infinity;
+    for(let i=0;i<count;i++){
+      if(touched[i]!==occupied)continue;
+      const d=density[i]*sign;
+      if(d>score){index=i;score=d;}
+    }
+    return index;
+  }
+  let seed=39185;
+  while(touched.reduce((a,b)=>a+b,0)<initial){
+    seed=Math.imul(seed,1664525)+1013904223>>>0;
+    const i=seed>>>22;
+    if(!touched[i])shift(i,1);
+  }
+  for(let i=0;i<initial*2;i++){
+    const cluster=peak(1);
+    shift(cluster,-1);
+    const hole=peak(0);
+    shift(hole,1);
+    if(cluster===hole)break;
+  }
+  const start=touched.slice(), energy=density.slice();
+  for(let rank=initial-1;rank>=0;rank--){
+    const i=peak(1);
+    ranks[i]=rank>>2;
+    shift(i,-1);
+  }
+  touched.set(start); density.set(energy);
+  for(let rank=initial;rank<count;rank++){
+    const i=peak(0);
+    ranks[i]=rank>>2;
+    shift(i,1);
+  }
+  const texture=new THREE.DataTexture(ranks,n,n,THREE.RedFormat);
+  texture.wrapS=texture.wrapT=THREE.RepeatWrapping;
+  texture.needsUpdate=true;
+  return texture;
+}
+
+// The different representations partition a single [0,1) noise interval. The
+// same uniforms and intervals run in the main, reflection and shadow passes.
+// Smoothstep widths are fractions of each individual tree's switch distance.
+const beginFade = `
+  uniform vec3 arbObserver;
+  uniform float arbReach;
+  varying vec3 vArborCut;
+  float arbFade(float distanceToEye, float radius) {
+    return smoothstep(.82,1.18,distanceToEye/radius);
+  }
+  float arbSeed(vec3 root) {
+    return floor(1024.*fract(dot(root.xz,vec2(.39407,.121739))));
+  }
+`;
+const fadeTest = `
+  #include <alphatest_fragment>
+  if (vArborCut.x>.00001 || vArborCut.y<.99999) {
+    float seed=floor(vArborCut.z+.5);
+    vec2 maskUV=(gl_FragCoord.xy+vec2(mod(seed,32.),floor(seed/32.)))/32.;
+    float threshold=(texture2D(arbMask,maskUV).r*255.+.5)/256.;
+    if (threshold<vArborCut.x || threshold>=vArborCut.y) discard;
+  }
+`;
+const branchFade = `
+  vec3 root = instanceMatrix[3].xyz;
+  vec3 center = root + vec3(0.,.5 * instanceMatrix[1].y,0.);
+  float d = distance(arbObserver,center) / arbReach;
+  float twigFade = arbFade(d,arbBand.x);
+  #if defined(ARBOR_CLOSE) || defined(ARBOR_NEAR)
+    // A capsule around the tree avoids dropping detail at the foot of a
+    // particularly tall pine, where its centre might be many metres away.
+    vec3 dc=abs(arbObserver-center);
+    float height=instanceMatrix[1].y;
+    dc.y=max(0.,dc.y-height*.5);
+    float tight=min(arbBand.x*.54,clamp(height*1.47,12.,26.));
+    float stemFade=arbFade(length(dc)/arbReach,tight);
+  #endif
+  #ifdef ARBOR_NEAR
+    vArborCut = vec3(twigFade,flex<0.?stemFade:1.,arbSeed(root));
+  #elif defined(ARBOR_CLOSE)
+    vArborCut = vec3(stemFade,1.,arbSeed(root));
+  #else
+    vArborCut = vec3(arbFade(d,arbBand.y),twigFade,arbSeed(root));
+  #endif
+  #ifdef ARBOR_LIT
+    #ifdef ARBOR_CLOSE
+      vJoin=vec3(0.);
+    #endif
+    if(flex<0.){
+      // Wood stores AO, ring perimeter and local radius in the colour
+      // attribute. Wrap exactly an integer number of scans per ring.
+      float circumference=max(.0001,color.g);
+      float width=length(instanceMatrix[0].xyz)*circumference;
+      float turns=max(1.,floor(width/barkSize.x+.5));
+      vec2 offset=fract(vec2(.417,.737)*arbSeed(root));
+      float vScale=mix(.34,1.,smoothstep(.12,barkSize.x,width));
+      vMapUv=vec2(uv.x*turns/circumference,uv.y*instanceMatrix[1].y/(barkSize.y*vScale))+offset;
+      vArborFlutter.y=color.b*length(instanceMatrix[0].xyz);
+      vColor=vec3(color.r*(.89+.22*offset.x));
+      #ifdef ARBOR_CLOSE
+        float period=max(arbJoin.z,.0001);
+        float parentWidth=period*length(instanceMatrix[0].xyz);
+        float repeats=max(1.,floor(parentWidth/barkSize.x+.5));
+        float vertical=mix(.34,1.,smoothstep(.12,barkSize.x,parentWidth));
+        vec2 projected=vec2(arbJoin.x*repeats/period,arbJoin.y*instanceMatrix[1].y/(barkSize.y*vertical))+offset;
+        vJoin=vec3(arbJoin.w<0.?arbJoin.xy:projected,arbJoin.w);
+      #endif
+    }
+  #endif
+  #ifdef ARBOR_HERO
+    vArborTangent = vec4(mat3(modelViewMatrix)*mat3(instanceMatrix)*arbTangent.xyz, arbTangent.w);
+  #endif
+`;
+
+const branchMotion = `
+  #include <begin_vertex>
+  vec3 base = instanceMatrix[3].xyz;
+  vec3 p = (instanceMatrix * vec4(position,1.)).xyz;
+  float wave = sin(dot(base.xz, vec2(.18,.063)) - arbTime * 1.65);
+  float gust = sin(dot(p.xz, vec2(.23,-.27)) - arbTime * 2.45);
+  float ripple = sin(dot(p, vec3(2.9,1.2,4.2)) - arbTime * 4.7);
+  float leafFlex=max(flex,0.);
+  vArborFlutter = vec2(flex<0.?-1.:leafFlex * (1. - smoothstep(12.,46.,length(p-arbObserver))), ripple);
+  float tip = max(position.y,0.);
+  float drag = (.007 + .009 * wave) * tip * tip
+             + leafFlex * (.0048 * gust + .0027 * ripple);
+  // Convert the common wind vector back to this tree's local rotation.
+  vec2 wind = vec2(1.,.37);
+  transformed.xz += drag * vec2(dot(wind,instanceMatrix[0].xz),
+                                 dot(wind,instanceMatrix[2].xz)) / instanceMatrix[1].y;
+  transformed.y += leafFlex * (.0025 * gust + .0019 * ripple);
+`;
+
+// At eye level a leaf tip flickers faster than its supporting limb. Keep
+// motion within the texture's padded border and freeze it past the near LOD.
+const leafDetail = `
+  vec2 arbUv = vMapUv;
+  if(vArborFlutter.x>=0.){
+    #ifndef ARBOR_CLOSE
+    if (vArborFlutter.x > .001) {
+      vec2 cycle = vec2(118.,176.) * arbUv.yx + vArborFlutter.y;
+      arbUv += (.00165 * vArborFlutter.x) * sin(cycle + arbTime * vec2(5.8,-6.9));
+    }
+    #endif
+    diffuseColor*=texture2D(map,arbUv);
+    #ifndef ARBOR_CLOSE
+      vec2 local=fract(vMapUv*2.);
+      float edge=min(local.y,min(local.x,1.-local.x));
+      diffuseColor.a*=smoothstep(.012,.061,edge);
+    #endif
+  }
+`;
+
+const transmission = `
+  #if NUM_DIR_LIGHTS > 0
+    #ifdef ARBOR_LIT
+      if(vArborFlutter.x>=0.){
+    #endif
+    float backLight = max(dot(-normalize(vViewPosition),directionalLights[0].direction),0.);
+    float scatter = .065 * pow(backLight,4.) * (1. - max(dot(normal,directionalLights[0].direction),0.)*.4);
+    #ifdef ARBOR_CLOSE
+      scatter+=.09*max(0.,-dot(normal,directionalLights[0].direction))+.048*pow(backLight,2.);
+    #endif
+    outgoingLight += scatter * diffuseColor.rgb * directionalLights[0].color * vec3(1.26,1.,.6);
+    #ifdef ARBOR_LIT
+      }else{
+        // Soft light returned by the meadow and the sky inside the crown.
+        // This uses the bumped normal, so shaded bark retains its ridges.
+        float skyWeight=clamp(.5+.5*dot(normal,viewMatrix[1].xyz),0.,1.);
+        float skyKey=dot(normal,directionalLights[0].direction);
+        vec3 bounce=mix(vec3(.142,.119,.067),vec3(.23,.265,.29),skyWeight);
+        outgoingLight+=diffuseColor.rgb*bounce*(.84+.45*skyKey)*mix(vec3(1.),vec3(.061,.089,.166),arbNight);
+      }
+    #endif
+  #endif
+  #include <opaque_fragment>
+`;
+
+// Blend adjacent baked elevations instead of rounding at 12.5 degree
+// boundaries. The highest slice is locked to the tree's original world
+// rotation, so flying directly overhead cannot spin a treetop.
+const farVaryings = `
+  varying vec4 vArborAxes;
+  varying vec3 vArborNext;
+  varying vec2 vArborTile;
+`;
+const canopyProjection = `
+  #include <begin_vertex>
+  vec3 root = instanceMatrix[3].xyz;
+  vec3 center = root + vec3(0.,.5 * instanceMatrix[1].y,0.);
+  float d = distance(arbObserver,center) / arbReach;
+  float altitudeFade = arbFade(d,treeInfo.y);
+  vArborCut = vec3(0.,altitudeFade,arbSeed(root));
+  vec3 look = isOrthographic
+    ? vec3(viewMatrix[0].z, viewMatrix[1].z, viewMatrix[2].z)
+    : normalize(cameraPosition - center);
+  vec3 toViewer = dot(look.xz,look.xz)<.00000001
+    ? vec3(0.,0.,1.) : normalize(vec3(look.x,0.,look.z));
+  vec3 right = vec3(toViewer.z,0.,-toViewer.x);
+  float elevation = asin(clamp(look.y,0.,1.));
+  float sampleLevel = min(3.,elevation*2.29183118);
+  float level = min(2.,floor(sampleLevel));
+  float blend = smoothstep(.075,.925,sampleLevel-level);
+  vec2 tile = vec2(mod(treeInfo.x,8.),floor(treeInfo.x/8.)*4.+level);
+  vec2 corner = vec2(position.x, -position.y);
+  float topWeight = smoothstep(1.7,3.,sampleLevel);
+  corner.x *= treeInfo.x < 6. ? mix(.54,1.,topWeight) : 1.;
+  vMapUv = (tile + .5 + corner) * .125;
+  vec2 nextRight = right.xz;
+  vec2 nextCorner = corner;
+  if (level>1.5) {
+    vec2 offsetXZ = right.xz*corner.x + toViewer.xz*corner.y;
+    nextRight = vec2(cos(treeInfo.w),-sin(treeInfo.w));
+    nextCorner = vec2(dot(offsetXZ,nextRight),dot(offsetXZ,vec2(-nextRight.y,nextRight.x)));
+  }
+  vArborAxes = vec4(right.xz,nextRight);
+  vArborNext = vec3(nextCorner,blend);
+  vArborTile = (tile+vec2(.5,1.5))*.125;
+  vec3 up = vec3(0.,cos(elevation),0.)-toViewer*sin(elevation);
+  transformed = vec3(0.,.5,0.)+1.3*(right*(corner.x*treeInfo.z)
+                                 -up*(corner.y*mix(1.,treeInfo.z,topWeight)));
+  if (altitudeFade<=0.) transformed=vec3(0.);
+`;
+const canopyColour = `
+  vec4 sampleA=texture2D(map,vMapUv);
+  vec2 nextUV=vArborTile+clamp(vArborNext.xy,vec2(-.477),vec2(.477))*.125;
+  vec4 leafTexel=sampleA;
+  float secondWeight=0.;
+  if(vArborNext.z>0.) {
+    vec4 sampleB=texture2D(map,nextUV);
+    sampleB.a*=1.-smoothstep(.463,.486,max(abs(vArborNext.x),abs(vArborNext.y)));
+    float coverage=mix(sampleA.a,sampleB.a,vArborNext.z);
+    secondWeight=sampleB.a*vArborNext.z/max(coverage,.0001);
+    leafTexel=vec4(mix(sampleA.rgb,sampleB.rgb,secondWeight),coverage);
+  }
+  diffuseColor*=leafTexel;
+`;
+const canopyNormal = `
+  vec3 n = texture2D(arborNormalMap,vMapUv).rgb*2.-1.;
+  vec2 a=vArborAxes.xy;
+  vec3 worldN=vec3(a.x*n.x-a.y*n.z,n.y,a.y*n.x+a.x*n.z);
+  if (vArborNext.z>0.) {
+    vec3 nextN=texture2D(arborNormalMap,nextUV).rgb*2.-1.;
+    vec2 b=vArborAxes.zw;
+    vec3 worldB=vec3(b.x*nextN.x-b.y*nextN.z,nextN.y,b.y*nextN.x+b.x*nextN.z);
+    worldN=mix(worldN,worldB,secondWeight);
+  }
+  vec3 normal=normalize(mat3(viewMatrix)*worldN);
+  vec3 nonPerturbedNormal=normal;
+`;
+
+function treeMaterials(tex,uniforms,level) {
+  const distant=level===2,close=level===3;
+  const common={ map:tex,side:THREE.DoubleSide,alphaTest:distant?.39:.38 };
+  const lit=close?new THREE.MeshStandardMaterial({...common,vertexColors:true,roughness:.81}):
+    new THREE.MeshLambertMaterial({ ...common,vertexColors:!distant });
+  const depth=new THREE.MeshDepthMaterial({ ...common,depthPacking:THREE.RGBADepthPacking });
+  for (const material of [lit,depth]) {
+    const hero=(level===0||close) && material===lit;
+    material.customProgramCacheKey = () => 'arbor-v4-'+level;
+    material.onBeforeCompile = shader => {
+      Object.assign(shader.uniforms,uniforms);
+      let vertex=beginFade;
+      let fragment='varying vec3 vArborCut; uniform sampler2D arbMask;\n';
+      if (distant) {
+        vertex+='attribute vec4 treeInfo;\n'+farVaryings;
+        fragment+=farVaryings+'uniform sampler2D arborNormalMap;\n';
+      } else {
+        const shared='uniform float arbTime; varying vec2 vArborFlutter;\n'+
+          (close?'#define ARBOR_CLOSE\n':'')+(material===lit?'#define ARBOR_LIT\n':'');
+        vertex+=shared+'attribute float flex; attribute vec2 arbBand; uniform vec4 barkSize;\n';
+        fragment+=shared+'uniform float arbNight;\n';
+        if(close&&hero){
+          vertex+='attribute vec4 arbJoin; varying vec3 vJoin;\n';
+          fragment+='varying vec3 vJoin;\n';
+        }
+        if(level===0) vertex+='#define ARBOR_NEAR\n';
+        if(hero) {
+          vertex+='#define ARBOR_HERO\nattribute vec4 arbTangent; varying vec4 vArborTangent;\n';
+          fragment+='varying vec4 vArborTangent; uniform sampler2D arbRelief,arbPores;\n'+barkLibrary;
+        }else if(material===lit){
+          fragment+='uniform sampler2D barkColour; uniform vec3 barkTint;\n';
+        }
+      }
+      shader.vertexShader=vertex+shader.vertexShader.replace(
+        '#include <begin_vertex>',distant?canopyProjection:branchMotion+branchFade);
+      shader.fragmentShader=fragment+shader.fragmentShader
+        .replace('#include <map_fragment>',distant?canopyColour:leafDetail)
+        .replace('#include <alphatest_fragment>',fadeTest);
+      if(material===depth)return;
+      const shading=distant?canopyNormal:hero?barkAndLeafNormals:
+        `vec3 normal=normalize(vNormal); vec3 nonPerturbedNormal=normal;
+          if(vArborFlutter.x<0.)diffuseColor.rgb*=texture2D(barkColour,arbUv).rgb*barkTint*.87;`;
+      shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',transmission)
+        .replace('#include <normal_fragment_begin>',shading);
+    };
+  }
+  return {lit,depth};
+}
+
+function batch(scene, geo, mats, size, label) {
+  const mesh = new THREE.InstancedMesh(geo, mats.lit, Math.max(1,size));
+  mesh.name = label;
+  mesh.customDepthMaterial = mats.depth;
+  mesh.frustumCulled = false;
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  mesh.setColorAt(0, new THREE.Color(1,1,1));
+  mesh.count = 0;
+  scene.add(mesh);
+  return mesh;
+}
+
+const fract = n => n - Math.floor(n);
+
+export function createForest(scene, trees) {
+  const loader = new THREE.TextureLoader();
+  const uniforms = {
+    arbTime: { value: 0 },
+    arbNight: { value: 0 },
+    arbMask: { value: transitionMask() },
+    arbReach: { value: 1 },
+    arbRelief: { value: null },
+    arbPores: { value: null },
+    arbObserver: { value: new THREE.Vector3(1e6,1e6,1e6) },
+    arborNormalMap: { value: null }
+  };
+  let refresh;
+  let lastCamera;
+  const geometry=async name=>{
+    const r=await fetch(asset(name+'.bin'));
+    if(!r.ok)throw Error('Unable to load '+name);
+    return readTrees(await r.arrayBuffer());
+  };
+  async function scan(name,width,height,mid,depth,tint){
+    const [albedo,normal,surface]=await Promise.all(['-colour.webp','-normal.jpg','-surface.jpg'].map(s=>loader.loadAsync(asset(name+s))));
+    for(const tex of [albedo,normal,surface]){
+      tex.wrapS=tex.wrapT=THREE.RepeatWrapping;
+      tex.anisotropy=4;
+    }
+    albedo.colorSpace=THREE.SRGBColorSpace;
+    return {
+      barkColour:{value:albedo},barkNormal:{value:normal},barkSurface:{value:surface},
+      barkSize:{value:new THREE.Vector4(width,height,mid,depth)},barkTint:{value:new THREE.Vector3(...tint)}
+    };
+  }
+  const ready = Promise.all([
+    geometry('woodland'),geometry('heartwood'),geometry('sprigs'),
+    fetch(asset('collars.bin')).then(r=>r.arrayBuffer()).then(b=>new Float32Array(b)),
+    loader.loadAsync(asset('canopy.webp')),
+    loader.loadAsync(asset('far.webp')),
+    loader.loadAsync(asset('normals.webp')),
+    loader.loadAsync(asset('branch-normal.webp')),
+    loader.loadAsync(asset('branch-detail.webp')),
+    loader.loadAsync(asset('sprigs.webp')),
+    loader.loadAsync(asset('sprigs-normal.webp')),
+    Promise.all([scan('pine',1.31,1.42,.65,.065,[1.31,1.29,1.22]),
+      scan('oak',.98,1.98,.51,.055,[1.46,1.43,1.49]),
+      scan('cherry',1.05,1.13,.47,.043,[1.17,1.19,1.24])])
+  ]).then(([models,wood,twigs,collars,foliage,far,normals,relief,pores,leaf,veins,scans]) => {
+    for (const tex of [foliage,far,normals,relief,pores,leaf,veins])tex.flipY=false;
+    foliage.colorSpace=far.colorSpace=leaf.colorSpace=THREE.SRGBColorSpace;
+    foliage.anisotropy=leaf.anisotropy=veins.anisotropy=4;
+    pores.wrapS=pores.wrapT=THREE.RepeatWrapping;
+    relief.anisotropy=pores.anisotropy=2;
+    uniforms.arbRelief.value=relief;
+    uniforms.arbPores.value=pores;
+    uniforms.arborNormalMap.value=normals;
+    let cursor=0;
+    for(let k=0;k<models.length;k++){
+      const end=cursor+4*wood[k][0].attributes.position.count;
+      models[k].push(combineTree(wood[k][0],twigs[k][0],collars.subarray(cursor,end)));
+      cursor=end;
+    }
+    if(cursor!==collars.length)throw Error('Tree collar data does not match the trunks.');
+    const detail=scans.map(scan=>[
+      treeMaterials(foliage,{...uniforms,...scan},0),
+      treeMaterials(foliage,{...uniforms,...scan},1),
+      treeMaterials(leaf,{...uniforms,...scan,arbRelief:{value:veins}},3)
+    ]);
+    const horizon = treeMaterials(far, uniforms, 2);
+    const info = new Float32Array(4 * trees.length);
+    const plane = new THREE.PlaneGeometry();
+    plane.setAttribute('treeInfo',new THREE.InstancedBufferAttribute(info,4));
+    const sprites = batch(scene,plane,horizon,trees.length,'Woodland • horizon');
+    sprites.receiveShadow = false;
+    const sizes = new Uint32Array(MODEL_COUNT);
+    const transform = new THREE.Matrix4(), color = new THREE.Color();
+    const plants = trees.map(({x,y,z,h,type,seed},i) => {
+      const pine = type === 'pine', gold = type === 'gold';
+      const t = fract(seed * 31.712);
+      const variation = pine ? Math.floor(t*6) :
+        gold ? 12+Math.floor(t*4) : 6+Math.floor(t*6);
+      sizes[variation]++;
+      const f = fract(seed*193.17), q = fract(seed*47.269);
+      const width = .82 + .37 * f;
+      const scale = .84 + .32*fract(seed*343.884);
+      const near = Math.min(112, h*5.75) * scale;
+      const mid = Math.min(267, h*16.7) * scale;
+      const tint = .77+.44*fract(seed*12.38);
+      if (pine) color.setRGB(.62+.43*q, .90+.16*q, 1.22-.36*q);
+      else if (gold) color.setRGB(1.09, .63+.62*q, .77+.35*q);
+      else color.setRGB(.72+.53*q, .93+.14*q, 1.05-.29*q);
+      color.multiplyScalar(tint);
+      transform.makeScale(h,h,h).setPosition(x,y,z);
+      sprites.setMatrixAt(i,transform);
+      sprites.setColorAt(i,color);
+      info.set([variation,mid,width,seed*39.63],i*4);
+      transform.makeRotationY(seed*39.63).scale(new THREE.Vector3(h*width,h,h*width));
+      transform.setPosition(x,y,z);
+      return { x,y:y+.5*h,z, variation, near:Math.fround(near), mid:info[4*i+1],
+               matrix:transform.clone(), color:color.clone() };
+    });
+    sprites.count = trees.length;
+    const stands = models.map((lods,k) => lods.map((g,level) => {
+      if(level!==1){
+        g.computeTangents();
+        g.setAttribute('arbTangent',g.getAttribute('tangent'));
+        g.deleteAttribute('tangent');
+      }
+      const bands = new THREE.InstancedBufferAttribute(new Float32Array(2*sizes[k]),2);
+      bands.setUsage(THREE.DynamicDrawUsage);
+      g.setAttribute('arbBand',bands);
+      const m = batch(scene,g,detail[k<6?0:k<12?1:2][level],sizes[k],'Woodland • '+k+' / '+level);
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      m.instanceColor.setUsage(THREE.DynamicDrawUsage);
+      return m;
+    }));
+    const batches = stands.flat();
+    // The shader fades at the exact camera position every frame. Use a
+    // padded band for the CPU population so a 4 m batch refresh never changes
+    // a visible pixel, even on tiny saplings and on fast camera movements.
+    const pivot = new THREE.Vector3(1e6,1e6,1e6);
+    const append = (m,p) => {
+      const i=m.count++;
+      m.setMatrixAt(i,p.matrix);
+      m.setColorAt(i,p.color);
+      m.geometry.attributes.arbBand.setXY(i,p.near,p.mid);
+    };
+    let lastScale;
+    refresh = camera => {
+      const scale=uniforms.arbReach.value;
+      uniforms.arbObserver.value.copy(camera.position);
+      if (scale===lastScale && camera.position.distanceToSquared(pivot)<16) return;
+      lastScale=scale;
+      pivot.copy(camera.position);
+      for(const m of batches)m.count=0;
+      for(let i=0; i<plants.length; i++){
+        const p=plants[i];
+        const x=p.x-pivot.x,y=p.y-pivot.y,z=p.z-pivot.z;
+        const d2=x*x+y*y+z*z;
+        const beyond=p.mid*scale*1.18+4.25;
+        if(d2>beyond*beyond)continue;
+        const nearEnd=p.near*scale*1.18+4.25;
+        const mediumStart=Math.max(0,p.near*scale*.82-4.25);
+        if(d2<nearEnd*nearEnd){
+          append(stands[p.variation][0],p);
+          const h=p.matrix.elements[5];
+          const end=Math.min(p.near*.54,Math.max(12,Math.min(26,h*1.47)))*scale*1.18+4.25;
+          const dy=Math.max(0,Math.abs(y)-h*.5);
+          if(x*x+dy*dy+z*z<end*end)append(stands[p.variation][2],p);
+        }
+        if(d2>mediumStart*mediumStart)append(stands[p.variation][1],p);
+      }
+      for(const m of batches){
+        m.visible=m.count>0;
+        if(!m.visible)continue;
+        for(const attr of [m.instanceMatrix,m.instanceColor,m.geometry.attributes.arbBand]){
+          attr.clearUpdateRanges();
+          attr.addUpdateRange(0,m.count*attr.itemSize);
+          attr.needsUpdate=true;
+        }
+      }
+    };
+    if (lastCamera) refresh(lastCamera);
+  });
+  return {
+    ready,
+    update(camera, timeSeconds, quality = 1, night=0) {
+      uniforms.arbNight.value=night;
+      lastCamera = camera;
+      uniforms.arbTime.value = timeSeconds;
+      uniforms.arbReach.value = +quality === 0 ? .63 : +quality === 2 ? 1.32 : 1;
+      if (refresh) refresh(camera);
+    }
+  };
+}

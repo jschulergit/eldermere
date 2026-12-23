@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Eldermere · Island Explorer</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="stylesheet" href="./style.css">
+<link rel="icon" href="data:,">
+<script type="importmap">{"imports":{"three":"./lib/three.module.min.js"}}</script>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" class="sprite"><defs>
+<symbol viewBox="0 0 64 64" id="crest"><g fill="none" stroke="currentColor" stroke-width="1.65">
+<path d="M6 31a26 26 0 0 1 52 0M6.8 39a26 26 0 0 0 50.4 0M1 39l16-19 6.5 8L34 12l21 27M10 39l19-17m-7 17 12-27 2 13 7 7M41 24l5-6 16 21"/>
+<path d="m10 42 16-2 12 2 15-2M16 46l12-2 8 2 11-2M23 49h17M29 53h6"/></g><path fill="currentColor" d="m32 0 3 5-3 5-3-5zM32 64l3-5h-6z"/></symbol>
+<symbol id="mapicon" viewBox="0 0 24 24"><path d="m2.5 5 6-2.5 7 2.5 6-2.5V19l-6 2.5-7-2.5-6 2.5ZM8.5 2.5V19m7-14v16.5"/></symbol>
+<symbol id="crescent" viewBox="0 0 24 24"><path d="M20.6 14.2A9.15 9.15 0 0 1 9.8 3.4a9.05 9.05 0 1 0 10.8 10.8Z"/><path d="M16.9 2.6v5.8M14 5.5h5.8M20.6 9.1v2.4m-1.2-1.2h2.4"/></symbol>
+<symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/><path d="M12 1.5v3m0 15v3M1.5 12h3m15 0h3M4.6 4.6l2.1 2.1m10.6 10.6 2.1 2.1m0-14.8-2.1 2.1M6.7 17.3l-2.1 2.1"/></symbol>
+<symbol id="settings" viewBox="0 0 24 24"><path d="M3 6h9m5 0h4M3 12h3m5 0h10M3 18h11m5 0h2"/><circle cx="14.5" cy="6" r="2.35"/><circle cx="8.5" cy="12" r="2.35"/><circle cx="16.5" cy="18" r="2.35"/></symbol>
+<symbol id="full" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></symbol>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+<symbol id="keys" viewBox="0 0 24 24"><rect x="1" y="5" width="22" height="14" rx="2.5"/><path d="M5 9h.6m3.5 0h.6m3.5 0h.6m3.5 0h.6M5 12h.6m3.5 0h.6m3.5 0h.6m3.5 0h.6M8 15h8"/></symbol>
+<symbol id="cross" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></symbol>
+<symbol id="play" viewBox="0 0 24 24"><path d="M6 4 20 12 6 20Z" fill="currentColor"/></symbol>
+<symbol id="pause" viewBox="0 0 24 24"><path stroke-width="3.8" d="M7 5v14M17 5v14"/></symbol>
+<symbol id="dayclock" viewBox="0 0 24 24"><path d="M3.5 9a9 9 0 1 1 .8 7.7M3.5 4.8V9H8M12 6.6V12l3.8 2.3"/></symbol>
+</defs></svg>
+<canvas id="island" tabindex="0" aria-label="Eldermere 3D island"></canvas>
+<div class="hud" id="hud">
+<header>
+<div class="brand"><svg><use href="#crest"/></svg><span>ELDERMERE</span></div>
+<div id="compass"><div id="ruler"></div><i></i></div>
+<nav>
+<button id="cycleToggle" aria-label="Automatic day and night cycle, ten minutes per day" aria-keyshortcuts="T" aria-pressed="false" title="Auto day / night · 10 minutes (T)"><svg><use href="#dayclock"/></svg><span id="hudTime">15:00</span><span id="cycleLabel">Auto</span></button>
+<button class="orb" id="timeToggle" title="Switch to night (N)" aria-label="Switch to night (N)"><svg><use href="#crescent"/></svg></button>
+<button class="orb" data-panel="atlas" title="Island map (M)" aria-label="Island map"><svg><use href="#mapicon"/></svg></button>
+<button class="orb" data-panel="options" title="Scene settings" aria-label="Scene settings"><svg><use href="#settings"/></svg></button>
+<button class="orb" id="fullscreen" title="Fullscreen (F)" aria-label="Fullscreen"><svg><use href="#full"/></svg></button>
+</nav>
+</header>
+<footer>
+<div class="spot">
+<div class="label" id="eyebrow">Viewpoint &nbsp; 01 / 10</div>
+<div class="title"><h1 id="place">Crown Vale</h1>
+<button class="orb" id="prev" title="Previous viewpoint" aria-label="Previous viewpoint"><svg><use href="#arrow"/></svg></button>
+<button class="orb" id="next" title="Next viewpoint" aria-label="Next viewpoint"><svg><use href="#arrow"/></svg></button></div>
+</div>
+<div class="tips"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move</span><span><kbd>Space</kbd> Camera up</span><span><kbd>Esc</kbd> Reset view</span><span><svg viewBox="0 0 22 24"><rect x="4" y="1" rx="7" width="14" height="22"/><path d="M11 2v7m-7 0h14"/></svg> Drag to look</span></div>
+<div class="actions"><button id="tour" title="Start or pause guided flight (G)" aria-keyshortcuts="G"><svg><use href="#play"/></svg><span>Guided flight</span></button><button class="orb" data-panel="controls" title="Flight controls (?)" aria-label="Flight controls"><svg><use href="#keys"/></svg></button></div>
+</footer>
+<div id="note"></div>
+</div>
+<div id="loading">
+<svg><use href="#crest"/></svg><h2>ELDERMERE</h2><progress max="100" value="4"></progress><div id="phase">Preparing the island</div>
+</div>
+<dialog id="panel">
+<button id="close" class="orb" aria-label="Close"><svg><use href="#cross"/></svg></button>
+<section id="atlas" hidden><h2>Island map</h2><p>Select a landmark or click anywhere to fly there.</p><div id="chart"><img src="./assets/chart.jpg" alt="Shaded relief of Eldermere"><svg id="pins" viewBox="0 0 1000 1000" aria-hidden="true"></svg><div id="here"></div></div><div id="closeups" aria-label="Ground-level views"></div></section>
+<section id="options" hidden><h2>Scene settings</h2><p><span id="readout"></span><br><span id="depthMode"></span></p>
+<label>Lighting<select id="sunlight"><option value="4">Sunrise</option><option value="2">High noon</option><option value="0" selected>Afternoon</option><option value="1">Golden hour</option><option value="5">Sunset</option><option value="3">Night</option><option value="custom" disabled>Custom</option></select></label>
+<div class="daydial">
+<label for="timeOfDay">Time of day <span id="timeReadout">15:00</span></label>
+<input type="range" id="timeOfDay" min="0" max="1439" step="1" value="900" aria-valuetext="15:00">
+<div class="hours" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
+</div>
+<label>Auto day / night · 10 min<input type="checkbox" id="autoTime"></label>
+<label>Graphics<select id="quality"><option value="auto" selected>Auto</option><option value="2">Ultra</option><option value="1">High</option><option value="0">Performance</option></select></label>
+<label>Field of view <output id="fovValue">58°</output><input type="range" id="fov" min="30" max="90" value="58"></label>
+<label>Flight speed <output id="speedValue">24 m/s</output><input type="range" id="speed" min="3" max="90" value="24"></label>
+<label>Animated wind and water<input type="checkbox" id="animate" checked></label>
+<label>Show flight tips<input type="checkbox" id="tipsToggle" checked></label>
+<button class="textbtn" id="reset">Restore defaults</button></section>
+<section id="controls" hidden><h2>Flight controls</h2><p>Explore freely. The camera stays above the land and sea.</p>
+<label>Look around<span>Drag or arrow keys</span></label>
+<label>Fly and strafe<span>W A S D</span></label>
+<label>Move toward top of view<span>Space</span></label>
+<label>Descend / ascend vertically<span>Q / E</span></label>
+<label>Reset view to Crown Vale<span>Esc</span></label>
+<label>Boost / slow flight<span>Shift / Z</span></label>
+<label>Adjust speed<span>Mouse wheel</span></label>
+<label>Outdoor viewpoints<span>1 – 6</span></label>
+<label>Priory / Great Hall<span>7 / 8</span></label>
+<label>River Landing / Oak Grove<span>9 / 0</span></label>
+<label>Start / pause guided flight<span>G</span></label>
+<label>Open map<span>M</span></label>
+<label>Night / previous daylight<span>N</span></label>
+<label>Auto day / night · 10 min<span>T</span></label>
+<label>Hide interface<span>H</span></label>
+<label>Fullscreen<span>F</span></label>
+</section>
+</dialog>
+<script>
+window.problem = message => { if(!document.querySelector('#loading'))return;let e=document.querySelector('#phase');e.textContent=message; e.style.maxWidth='80vw';e.style.whiteSpace='pre-wrap';e.style.textTransform='none';e.style.letterSpacing='0';console.error(message);};
+window.addEventListener('error',e=>problem(e.message+' ('+e.filename+' '+e.lineno+')'));
+window.addEventListener('unhandledrejection',e=>problem(String(e.reason?.stack||e.reason)));
+</script>
+<script type="module" src="./main.js"></script>
+</body></html>

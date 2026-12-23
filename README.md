@@ -1,0 +1,49 @@
+# Eldermere
+
+Fly over a medieval island in a desktop browser. Follow the river from the harbour to the hilltop keep, explore the Priory and Great Hall, or watch the village light up at dusk.
+
+![Sunset over the river and hilltop keep at Crown Vale](Sunset.jpg)
+
+## Run locally
+
+Use Node.js 20 or newer and a browser with WebGL 2 and hardware acceleration. The repository includes Three.js and all the scene assets. No package installation is needed.
+
+From the repository root, run
+
+```sh
+node server.mjs 4196
+```
+
+Open [Eldermere](http://127.0.0.1:4196/) or [start with the automatic day and night cycle](http://127.0.0.1:4196/?auto). On Windows, you can also double-click **Launch Eldermere.cmd**.
+
+## Take a flight
+
+| Control | Action |
+| --- | --- |
+| Drag or use the arrow keys | Look around |
+| W A S D | Fly and strafe |
+| Space | Move along the camera’s up axis |
+| Q / E | Descend or ascend vertically |
+| Esc | Close a panel or reset the camera to Crown Vale |
+| G | Start or pause the guided flight |
+| T | Start or pause a full day and night every 10 minutes |
+| N | Switch between night and the previous daylight setting |
+| M | Open the map |
+| 9 / 0 | Visit River Landing or Oak Grove |
+| H / F | Toggle the interface or fullscreen |
+
+Drag **Time of day** in **Scene settings** to adjust the light. Press **T** to continue from the time you chose.
+
+## Build the standalone viewer
+
+```sh
+node portable.mjs
+```
+
+Open the generated **Eldermere.html** directly in a browser. It includes the renderer and assets in one file and works without a server.
+
+See the [guide](Guide.md) for all viewpoints, graphics settings and [asset credits](Guide.md#references-and-credits). The [Three.js license](lib/LICENSE) is included.
+
+| [River Landing](NightLanding.jpg) | [Oak Grove](OakGrove.jpg) |
+| --- | --- |
+| ![Lantern reflections at night](NightLanding.jpg) | ![Trees by the windmill](OakGrove.jpg) |

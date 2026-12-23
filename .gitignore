@@ -1,0 +1,11 @@
+# Generated offline viewer and source bundle
+/Eldermere.html
+/Eldermere.zip
+
+node_modules/
+*.log
+.env
+.env.*
+Thumbs.db
+Desktop.ini
+.DS_Store

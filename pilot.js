@@ -1,0 +1,188 @@
+import * as T from 'three';
+const V=T.Vector3,el=id=>document.getElementById(id),clamp=T.MathUtils.clamp;
+const spots=[
+  ['Crown Vale',[69,81,261],[-18,46,-32],[.535,.675]],
+  ['Stonebridge',[22,8.7,52],[-106,31,3],[.351,.534]],
+  ['Millfields',[138,0,16],[179,36,-27],[.65,.435]],
+  ['Mirror Lake',[36,13,-316],[-134,81,-496],[.459,.30]],
+  ['The Watchtower',[363,89,199],[302,58,135],[.791,.586]],
+  ['Eldermere',[15,2060,1145],[0,10,236],[.491,.862]],
+  ['The Priory',[-153.71,7.22,33.55],[-154.31,10.45,15.8]],
+  ['Great Hall',[-135,53.03,-99.5],[-135,54.3,-110.7]],
+  ['River Landing',[-7,1.9,107],[-6,1,23]],
+  ['Oak Grove',[118.94,28.22,8.39],[120.86,28.55,6.02]]
+];
+const route=[
+[69,81,261,-18,46,-32],[32,57,231,-65,33,-22],[-4,33,172,-49,22,-13],[5,21,106,-36,16,-50],[-5,20,29,-91,36,-97],[-12,47,-46,-130,68,-96],[-51,76,-129,-130,78,-117],[-101,90,-201,-124,70,-89],[-208,127,-213,-25,42,-109],[-278,154,-301,62,61,-334],[-218,129,-443,11,37,-491],[-69,49,-478,168,36,-390],[62,28,-406,118,35,-244],[112,47,-285,156,58,-101],[185,101,-151,166,54,-3],[243,79,-39,146,34,17],[252,76,51,102,26,11],[196,71,136,34,22,51],[113,65,205,-41,32,27]
+];
+const line=ix=>new T.CatmullRomCurve3(route.map(r=>new V(...r.slice(ix,ix+3))),true);
+const posPath=line(0),lookPath=line(3);
+export function pilot(canvas,camera,land,refresh,time){
+  const panel=el('panel'),hud=el('hud'),fov=el('fov'),speed=el('speed');
+  let index=0,drag=false,tour=false,at=0,timeout,heading=0,free=false,lastSegment=-1;
+  const keys=new Set(),velocity=new V(),target=new V(),dir=new V(),right=new V(),look=new V(),axis=new V(0,1,0),cameraUp=new V();
+  camera.rotation.order='YXZ';
+  const labels=['N','NE','E','SE','S','SW','W','NW'];
+  for(let i=-60;i<=60;i++){
+    const div=document.createElement('div');div.style.left=i*14+'px';
+    if(i%9===0)div.innerHTML='<b>'+labels[(i/9+8)%8]+'</b>';
+    el('ruler').append(div);
+  }
+  function note(s){clearTimeout(timeout);el('note').textContent=s;el('note').style.opacity=1;timeout=setTimeout(()=>el('note').style.opacity=0,1400);}
+  function name(){
+    const overKeep=at*route.length>=4&&at*route.length<9;
+    el('place').textContent=free?'Free flight':overKeep?'High Keep':spots[index][0];
+    el('eyebrow').textContent=tour?'Guided flight':at?'Flight paused':free?'Eldermere':(index===6||index===7?'Interior':'Viewpoint')+'  ·  '+String(index+1).padStart(2,'0')+' / '+spots.length;
+  }
+  function setTour(active){
+    tour=active;velocity.setScalar(0);name();
+    el('tour').querySelector('span').textContent=active?'Pause flight':'Guided flight';
+    el('tour').querySelector('use').setAttribute('href',active?'#pause':'#play');
+  }
+  function manual(){
+    if(tour)setTour(false);
+    at=0;
+    if(!free){free=true;name();}
+  }
+  function jump(n){
+    index=(n+spots.length)%spots.length;
+    free=false;at=0;setTour(false);
+    const [,p,focus]=spots[index];
+    camera.position.fromArray(p);
+    if(!p[1])camera.position.y=land.heightAt(p[0],p[2])+1.9;
+    camera.lookAt(...focus);refresh();
+  }
+  const fly=()=>{
+    if(!tour){free=false;if(!at){jump(0);}setTour(true);}
+    else setTour(false);
+  };
+  function close(){panel.close();canvas.focus();}
+  function open(section){
+    keys.clear();drag=false;velocity.setScalar(0);
+    for(const s of panel.querySelectorAll('section'))s.hidden=s.id!==section;
+    if(section==='atlas'){
+      const x=clamp(camera.position.x/2560+.5,.01,.99),y=clamp(camera.position.z/2560+.5,.01,.99);
+      el('here').style.cssText='left:'+x*100+'%;top:'+y*100+'%;transform:translate(-50%,-50%) rotate('+heading+'deg)';
+    }
+    panel.showModal();
+  }
+  function fullscreen(){
+    if(document.fullscreenElement)document.exitFullscreen();
+    else document.documentElement.requestFullscreen().catch(()=>note('Fullscreen unavailable'));
+  }
+  for(const b of document.querySelectorAll('[data-panel]'))b.onclick=()=>open(b.dataset.panel);
+  el('close').onclick=close;panel.onclick=e=>{if(e.target===panel){const b=panel.getBoundingClientRect();if(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)close();}};
+  el('fullscreen').onclick=fullscreen;
+  el('timeToggle').onclick=()=>note(time.toggleTime());
+  el('cycleToggle').onclick=()=>note(time.toggleAuto());
+  el('tour').onclick=fly;el('prev').onclick=()=>jump(index-1);el('next').onclick=()=>jump(index+1);
+  spots.forEach(([title,p,f,xy],i)=>{
+    const b=document.createElement('button');
+    b.textContent=xy?title:((i+1)%10)+'  ·  '+title;
+    if(xy){
+      b.style.left=100*xy[0]+'%';b.style.top=100*xy[1]+'%';
+      const x=500+p[0]*1000/2560,y=500+p[2]*1000/2560;
+      el('pins').insertAdjacentHTML('beforeend','<line x1="'+x+'" y1="'+y+'" x2="'+xy[0]*1000+'" y2="'+xy[1]*1000+'"/><circle cx="'+x+'" cy="'+y+'" r="6.5"/>');
+    }
+    b.onclick=e=>{e.stopPropagation();jump(i);close();};
+    el(xy?'chart':'closeups').append(b);
+  });
+  el('chart').onclick=e=>{
+    const b=e.currentTarget.getBoundingClientRect(),x=(e.clientX-b.left)/b.width*2560-1280,z=(e.clientY-b.top)/b.height*2560-1280;
+    manual();velocity.setScalar(0);
+    camera.position.set(x,Math.max(0,land.heightAt(x,z))+74,z);
+    camera.lookAt(x*.7,land.heightAt(x,z)+12,z-164);
+    refresh();close();
+  };
+  speed.oninput=()=>el('speedValue').textContent=speed.value+' m/s';
+  fov.oninput=()=>{camera.fov=+fov.value;camera.updateProjectionMatrix();el('fovValue').textContent=fov.value+'°';refresh();};
+  el('tipsToggle').onchange=()=>document.querySelector('.tips').style.display=el('tipsToggle').checked?'':'none';
+  el('reset').onclick=()=>{
+    speed.value=24;speed.oninput();fov.value=58;fov.oninput();el('animate').checked=el('tipsToggle').checked=true;
+    el('tipsToggle').onchange();time.reset();
+    el('quality').value='auto';el('quality').onchange();
+  };
+  const rotations=(x,y)=>{
+    camera.rotation.y+=x;camera.rotation.x=clamp(camera.rotation.x+y,-1.54,1.54);camera.rotation.z=0;
+  };
+  let mx,my;
+  canvas.onpointerdown=e=>{canvas.focus();canvas.setPointerCapture(e.pointerId);drag=true;mx=e.clientX;my=e.clientY;};
+  canvas.onpointermove=e=>{
+    if(!drag)return;
+    manual();const f=camera.fov*.000048;rotations((mx-e.clientX)*f,(my-e.clientY)*f);mx=e.clientX;my=e.clientY;
+  };
+  canvas.onlostpointercapture=canvas.onpointerup=canvas.onpointercancel=()=>drag=false;
+  canvas.oncontextmenu=e=>e.preventDefault();
+  canvas.onwheel=e=>{e.preventDefault();speed.value=clamp(Math.round((+speed.value)*Math.pow(1.17,-Math.sign(e.deltaY))),3,90);speed.oninput();note('Flight speed  ·  '+speed.value+' m/s');};
+  const codes=['KeyW','KeyS','KeyA','KeyD','KeyE','KeyQ','Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'];
+  window.addEventListener('keydown',e=>{
+    if(panel.open){
+      if((e.code==='KeyM'&&!el('atlas').hidden)||e.code==='Slash')close();
+      return;
+    }
+    if(e.metaKey||e.altKey||e.ctrlKey)return;
+    if(codes.includes(e.code))e.preventDefault();
+    if(e.repeat)return;
+    keys.add(e.code);
+    if(codes.includes(e.code))manual();
+    if(e.code==='KeyH')hud.classList.toggle('off');
+    if(e.code==='KeyM')open('atlas');
+    if(e.code==='KeyN')note(time.toggleTime());
+    if(e.code==='KeyT')note(time.toggleAuto());
+    if(e.code==='Slash')open('controls');
+    if(e.code==='KeyF')fullscreen();
+    if(e.code==='KeyG')fly();
+    if(e.code==='Escape'){
+      keys.clear();drag=false;lastSegment=-1;
+      jump(0);hud.classList.remove('off');
+    }
+    if(/^Digit[0-9]$/.test(e.code))jump((+e.code[5]||10)-1);
+  });
+  window.addEventListener('keyup',e=>keys.delete(e.code));
+  window.addEventListener('blur',()=>{drag=false;keys.clear();velocity.setScalar(0);});
+  const start=location.hash==='#grove'?9:0;
+  jump(start);
+  const key=k=>Number(keys.has(k));
+  function step(dt){
+    if(panel.open)return;
+    const p=camera.position;
+    if(tour){
+      at=(at+dt/108)%1;
+      const segment=Math.floor(at*route.length);
+      if(segment!==lastSegment){
+        lastSegment=segment;
+        index=[0,0,0,1,1,1,1,1,1,3,3,3,3,3,2,2,2,0,0][segment];
+        name();
+      }
+      posPath.getPoint(at,p);lookPath.getPoint(at,look);
+      p.y=Math.max(p.y,land.heightAt(p.x,p.z)+20);camera.lookAt(look);
+    }else{
+      rotations(dt*1.2*(key('ArrowLeft')-key('ArrowRight')),dt*(key('ArrowUp')-key('ArrowDown')));
+      camera.getWorldDirection(dir);right.crossVectors(dir,axis).normalize();
+      const boost=key('ShiftLeft')||key('ShiftRight');
+      const gain=boost?4:key('KeyZ')?.22:1;
+      const nave=Math.max(Math.abs(p.x+154-.034*(p.z-25))-6.6,Math.abs(p.z-25)-12,p.y-16);
+      const hall=Math.max(Math.abs(p.x+135)-9,Math.abs(p.z+105.5)-8,p.y-64);
+      const grove=index===9?Math.hypot(p.x-119.78,p.z-6.24,Math.max(0,p.y-48))-6:Infinity;
+      const roomWeight=1-T.MathUtils.smoothstep(Math.min(nave,hall,grove),0,5);
+      const cruise=T.MathUtils.lerp(+speed.value,Math.min(2.8,+speed.value),roomWeight);
+      target.copy(dir).multiplyScalar(key('KeyW')-key('KeyS')).addScaledVector(right,key('KeyD')-key('KeyA'));
+      // Space follows the top of the frame. Q and E stay world vertical.
+      if(key('Space'))target.add(cameraUp.copy(axis).applyQuaternion(camera.quaternion));
+      target.y+=key('KeyE')-key('KeyQ');
+      target.normalize().multiplyScalar(cruise*gain);
+      velocity.lerp(target,1-Math.exp(-dt*(9.2+6.*roomWeight)));
+      p.addScaledVector(velocity,dt);
+      p.x=clamp(p.x,-2250,2250);p.z=clamp(p.z,-2250,2250);
+      let floor=Math.max(0,land.heightAt(p.x,p.z))+.95;
+      if(nave<=0)floor=Math.max(floor,6.57+.5*T.MathUtils.smoothstep(21-p.z,0,1.5));
+      if(hall<=0)floor=Math.max(floor,52.38+.54*T.MathUtils.smoothstep(-107-p.z,0,1.5));
+      if(Math.abs(p.z-53)<4.8&&p.x>-49&&p.x<47&&p.y>4.5)floor=Math.max(floor,7.42-.0005*p.x*p.x);
+      p.y=clamp(p.y,floor,2470);
+    }
+    heading=T.MathUtils.euclideanModulo(-camera.rotation.y*180/Math.PI+180,360)-180;
+    el('ruler').style.transform='translate3d('+(-heading*2.8).toFixed(2)+'px,0,0)';
+  }
+  // Exercise both close and landscape render paths before showing the scene.
+  return {step,alternate:()=>jump(start===9?0:9),restore:()=>jump(start)};
+}
