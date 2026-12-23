@@ -6,7 +6,7 @@ Fly over a medieval archipelago in a desktop browser. Follow the merchant roads 
 
 ## Run locally
 
-Use Node.js 20 or newer and a browser with WebGL 2 and hardware acceleration. The repository includes Three.js and all the scene assets. No package installation is needed.
+Use Node.js 20 or newer and a hardware-accelerated browser with WebGPU or WebGL 2. The repository includes Three.js and all the scene assets. No package installation is needed.
 
 From the repository root, run
 
@@ -15,6 +15,16 @@ node server.mjs 4196
 ```
 
 Open [Eldermere](http://127.0.0.1:4196/) or [start with the automatic day and night cycle](http://127.0.0.1:4196/?auto). On Windows, you can also double-click **Launch Eldermere.cmd**.
+
+## Deer Pond in Cinematic
+
+[Watch the stag from grass height](http://127.0.0.1:4196/#showcase) or select **Stag showcase** beside Guided flight. Press **C** to return to the stag at any time during flight. **H** hides the controls. Let the stag get up and rejoin the herd, then drag to take over the camera. Use **M → Places → Deer Pond** to look back from the far bank.
+
+![A resting stag in the grass at Deer Pond](Native.jpg)
+
+Cinematic keeps the native render resolution and streams dense vegetation, sculpted animals and ground detail as you fly. Choose Auto in scene settings to resume adaptive resolution.
+
+WebGPU is the preferred renderer. The [WebGL 2 version](http://127.0.0.1:4196/?renderer=webgl#showcase) remains available on the same page. Press **F8** to compare timings and use **Scene settings → Terrain cache** to resize the native virtual texture cache. KTX2 derivatives and the original images ship together. See the [rendering guide](Renderer.md), [texture pipeline](tools/README.md) and [showcase notes](Showcase.md).
 
 ## Watch the wildlife
 
@@ -63,6 +73,8 @@ Try [the meadow at 07:15](http://127.0.0.1:4196/?morning#flowers) to see backlit
 | Space | Move along the camera’s up axis |
 | Q / E | Descend or ascend vertically |
 | Esc | Close a panel or reset the camera to Crown Vale |
+| C | Watch the Deer Pond stag in Cinematic |
+| F8 | Toggle pass timings and memory counters |
 | G | Start or pause the guided flight |
 | T | Start or pause a full day and night every 10 minutes |
 | N | Switch between night and the previous daylight setting |

@@ -15,7 +15,7 @@ export function timeControls(refresh){
   const automatic=el('autoTime'),toggle=el('timeToggle');
   const search=new URLSearchParams(location.search);
   const startAuto=search.has('auto');
-  let base=search.has('night')||location.hash==='#night'?0:search.has('morning')?435:startAuto?540:900;
+  let base=search.has('night')||location.hash==='#night'?0:search.has('morning')?435:startAuto?540:location.hash==='#showcase'?963:900;
   let lastDay=base>=360&&base<1080?base:900;
   let running=false,suspended=false,epoch=0,shown=-1;
   const current=()=>running&&!suspended?(base+(performance.now()-epoch)*dayMinutes/periodMs)%dayMinutes:base;
@@ -72,7 +72,7 @@ export function timeControls(refresh){
       base=current();epoch=performance.now();suspended=value;
     },
     sample(){const t=current();display(t);return t/60;},
-    toggleTime,toggleAuto,reset:()=>set(900)
+    toggleTime,toggleAuto,afternoon:()=>set(963),reset:()=>set(900)
   };
 }
 
@@ -100,9 +100,10 @@ export function createLighting(sun,ambient,fog,renderer){
   const ground=new T.Color(0xb59972),cool=new T.Color(0x7b789e);
   const light={solar,moon,key,night:0,warmth:0,density:0,update};
   let previous;
-  function update(hour){
-    if(hour===previous)return;
-    previous=hour;
+  function update(hour,cinematic=false){
+    const stamp=hour+(cinematic?25:0);
+    if(stamp===previous)return;
+    previous=stamp;
     const noon=hour-12,midnight=hour>12?hour-24:hour;
     const distance=6-Math.abs(noon);
     let i=1;
@@ -121,6 +122,17 @@ export function createLighting(sun,ambient,fog,renderer){
     fog.color.lerpColors(a.fog,b.fog,f);
     renderer.toneMappingExposure=lerp(a.exposure,b.exposure);
 
+    if(cinematic){
+      const day=1-light.night;
+      // Preserve a cool sky fill in the shade of warm, low afternoon sun.
+      sun.intensity*=1+.17*day;
+      sun.color.lerp(new T.Color(0xffe7c6),.35*day);
+      ambient.color.lerp(new T.Color(0xb7d4ff),.57*day);
+      ambient.intensity*=1-.1*day;
+      ambient.groundColor.lerp(new T.Color(0xac9373),.65*day);
+      fog.color.lerp(new T.Color(0xb4d5f7),.41*day);
+      light.density*=.89;
+    }
     // Separate orbits let the stars and moon appear as the sun sinks below the ridge.
     const c=Math.cos(noon*Math.PI/12);
     const elevation=c*(.766+.259*c*c);

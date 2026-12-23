@@ -366,7 +366,7 @@ export function createLife(nav,land,survey){
     }
     return result;
   }
-  function update(dt,eye,hour,focus=null){
+  function update(dt,eye,hour,focus=null,keepLensClear=false){
     viewer=focus?null:eye;
     stream(eye||focus);
     if(dt<=0)return;
@@ -384,6 +384,10 @@ export function createLife(nav,land,survey){
     }
     budget=28;
     for(const a of animals){
+      // A low tracking camera can be on a herd member's route. Keep the
+      // normal stand-off buffer at the lens while the watched stag ignores
+      // it. Beyond the buffer the rest of the herd grazes freely.
+      if(keepLensClear)viewer=a!==focus&&(a.retreat||sq(a,eye)<3.16**2)?eye:null;
       const near=focus?sq(a,focus)<78**2:eye&&sq(a,eye)<78**2;
       a.aiDelay+=dt;
       if(!near&&a.aiDelay<.2)continue;

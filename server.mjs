@@ -4,7 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {createReadStream,statSync} from 'node:fs';
 const host='127.0.0.1',port=Number(process.argv[2]||4196);
 const root=fileURLToPath(new URL('.',import.meta.url));
-const mime={'.js':'text/javascript','.html':'text/html; charset=utf-8','.css':'text/css','.jpg':'image/jpeg','.webp':'image/webp','.png':'image/png','.bin':'application/octet-stream','.svg':'image/svg+xml','.woff2':'font/woff2','.txt':'text/plain'};
+const mime={'.ktx2':'image/ktx2','.wasm':'application/wasm','.js':'text/javascript','.html':'text/html; charset=utf-8','.css':'text/css','.jpg':'image/jpeg','.webp':'image/webp','.png':'image/png','.bin':'application/octet-stream','.svg':'image/svg+xml','.woff2':'font/woff2','.txt':'text/plain'};
 const app=http.createServer((req,res)=>{
   try{
     if(!['GET','HEAD'].includes(req.method)){res.writeHead(405).end();return;}

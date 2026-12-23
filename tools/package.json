@@ -1,0 +1,18 @@
+{
+  "name": "eldermere-texture-tools",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Optional KTX2 rebuild tool for the Eldermere asset library",
+  "scripts": {
+    "encode": "node encode-textures.mjs",
+    "test": "node check-textures.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@gpu-tex-enc/basis": "1.16.4",
+    "sharp": "0.34.5"
+  }
+}

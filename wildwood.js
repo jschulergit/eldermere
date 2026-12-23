@@ -83,12 +83,13 @@ export function createWoodland(scene,land,ecology,rocks){
   const models=new Map(),ground=land.heightAt;
   const distant=distantFauna(scene,land);
   const shadow=contacts(scene,ground);
-  let focus=null,panorama=false,followAngle=0,aim=0,readout='',retry=0;
+  let hartView=-.064,riseBlend=0,showcase=false,cinematic=false,focus=null,panorama=false,followAngle=0,aim=0,readout='',retry=0;
   const byType=Object.fromEntries(Object.keys(species).map(k=>[k,life.records.filter(a=>a.species===k)]));
   const options={waterhole:a=>a.state==='drink'||a.goal?.action==='drink',
     berries:a=>a.food?.kind==='berries'||a.goal?.dest.kind==='berries',
     pursuit:a=>a.state==='chase'||a.state==='hunt'};
   function selectEvent(tag){
+    if(tag==='showcase')return {...life.samples.stags,showcase:true};
     if(tag==='herd'||tag==='stags'){
       const match=life.samples[tag];
       return match?{...match,panorama:true}:life.samples.deer;
@@ -105,7 +106,7 @@ export function createWoodland(scene,land,ecology,rocks){
   // The naturalist camera is a passive observer. Taking control returns the
   // eye to the animal senses and lets a low fly-by startle a nearby animal.
   function release(){
-    focus=null;panorama=false;document.body.classList.remove('observing');
+    focus=null;panorama=showcase=false;document.body.classList.remove('observing');
   }
   const framing={deer:[4.62,1.48],boar:[3.43,1.19],fox:[2.24,.79],rabbit:[1.32,.52],squirrel:[.91,.43],goat:[3.6,1.15]};
   const watchPoint=new T.Vector3(),subject=new T.Vector3();
@@ -172,6 +173,22 @@ export function createWoodland(scene,land,ecology,rocks){
       watchPoint.set(u,max(home.y+5.9,ground(u,v)+2.4),v);
       subject.set(home.x,home.y+.68,home.z-1.7);
     }
+    if(showcase){
+      // A low, offset composition with the hill visible beyond the stag.
+      // Track the body gently once it gets up to rejoin the herd.
+      const heading=a.yaw-1.278,change=heading-hartView;
+      hartView=snap?heading:hartView+atan2(sin(change),cos(change))*(1-Math.exp(-dt*1.28));
+      // Pull back as the forelegs unfold. The highest antler tines need
+      // extra space while the animal raises its head and turns uphill.
+      const stand=a.state==='rest'?0:1;
+      riseBlend=snap?stand:T.MathUtils.damp(riseBlend,stand,5.8,dt);
+      const angle=hartView,d=(5.02+riseBlend*1.18)*max(1,1.095/camera.aspect);
+      camera.userData.stagRange=d-.16;
+      const x=a.x+d*sin(angle),z=a.z+d*cos(angle);
+      watchPoint.set(x,max(ground(x,z)+.68,a.y+1.44+.26*riseBlend),z);
+      const shift=1.105*min(1,camera.aspect/1.55);
+      subject.set(a.x+cos(angle)*shift,a.y+1.034+.325*riseBlend,a.z-sin(angle)*shift);
+    }
     if(el('paths').checked){
       // A little altitude makes the route around trunks legible.
       const h=panorama?25:10+span;
@@ -184,13 +201,17 @@ export function createWoodland(scene,land,ecology,rocks){
   }
   function observe(camera,key,individual){
     const list=byType[key];
-    panorama=!!individual?.panorama;
+    panorama=!!individual?.panorama;showcase=!!individual?.showcase;
     const marker=life.records[(individual||life.samples[key]||list[0]).id];
     // Frame the destination before loading any tiles. A herd panorama
     // can be several dozen metres away from the animal used as its marker.
     focus=marker.live||{...marker,state:marker.drinking?'drink':'idle',...marker.saved};
     watch(camera,0,true);
     focus=life.visit(marker,camera.position);
+    if(showcase&&!focus.gate&&!focus.path.length&&focus.speed<.1){
+      focus.yaw=1.214;focus.state='rest';focus.duration=32;focus.elapsed=0;
+      focus.food=null;focus.rested=life.time;
+    }
     document.body.classList.add('observing');
     watch(camera,0,true);
   }
@@ -199,46 +220,91 @@ export function createWoodland(scene,land,ecology,rocks){
     const list=byType[focus.species];
     observe(camera,focus.species,list[(list.indexOf(focus.record)+1)%list.length]);
   }
-  // Only the animal under inspection needs a rig immediately. Build the
-  // closest pending one in a browser idle slot. Re-read demand every frame
-  // so a fast pass or a map jump cannot leave a stale queue behind.
+  // The deer under inspection keeps its sculpt, groom and articulated
+  // resting pose on every preset. Share the remaining slots among nearby
+  // deer, weighting height to avoid building a herd during an overflight.
+  const closeDeer=new Set(),candidates=[];
+  const deerSlots=[2,4,8],deerReach=[13,19,26];
+  const direction=new T.Vector3(),offset=new T.Vector3();
+  function selectDeer(camera,quality){
+    closeDeer.clear();candidates.length=0;
+    if(quality===3)return; // Cinematic already uses every full rig in range.
+    if(focus?.species==='deer')closeDeer.add(focus);
+    const limit=deerReach[quality],eye=camera.position;
+    const diagonal=Math.tan(camera.fov*PI/360)*sqrt(1+camera.aspect**2);
+    camera.getWorldDirection(direction);
+    for(const a of animals){
+      if(a===focus||a.species!=='deer')continue;
+      // Retain a promoted deer for four extra metres. A challenger also
+      // has to beat that margin to displace it from a full set of slots.
+      const keep=models.get(a)?.detailed?4:0;
+      const d2=sq(a,eye)+(1.75*(eye.y-a.y))**2;
+      if(d2>=(limit+keep)**2)continue;
+      // A doe just behind the lens should not take the place of one in
+      // the shot. Penalize distance outside the view cone continuously.
+      offset.set(a.x-eye.x,a.y+a.spec.body*a.scale-eye.y,a.z-eye.z);
+      const depth=offset.dot(direction);
+      const lateral=sqrt(max(0,offset.lengthSq()-depth*depth));
+      const offscreen=max(0,lateral-diagonal*depth-1.4);
+      candidates.push({a,score:sqrt(d2)-keep+offscreen*2.5});
+    }
+    candidates.sort((a,b)=>a.score-b.score);
+    for(const {a} of candidates){
+      if(closeDeer.size>=deerSlots[quality])break;
+      closeDeer.add(a);
+    }
+  }
+  // Keep the current skin visible until its replacement is ready. Re-read
+  // demand every frame so a map jump cannot leave a stale queue behind.
   let pending=null,scheduled=false;
-  function rig(a,radius){
-    const model=makeBeast(a.species,a.seed,a.variant);
+  function rig(a,radius,detailed){
+    const previous=models.get(a);
+    const model=makeBeast(a.species,a.seed,a.variant,detailed);
+    if(previous)beastDispose(previous.root);
+    model.detailed=detailed;
     model.radius=radius;model.root.scale.setScalar(a.scale);
     model.root.visible=false;models.set(a,model);scene.add(model.root);
   }
   function upgrade(){
     scheduled=false;
     if(!pending||!document.hasFocus()||document.hidden)return;
-    const {a,radius}=pending;
-    if(a.slot>=0&&!models.has(a))rig(a,radius);
+    const {a,radius,detailed}=pending;
+    if(a.slot>=0&&models.get(a)?.detailed!==detailed)rig(a,radius,detailed);
     pending=null;
   }
   function update(camera,dt,hour,clock,quality,night,viewDt){
+    cinematic=quality===3;
+    camera.userData.meadowFocus=cinematic&&showcase&&!el('paths').checked;
+    const fineFloor=land.fineHeight||ground;
     const eye=camera.position;
-    life.update(dt,eye,hour,focus);
+    life.update(dt,eye,hour,focus,showcase);
     if(focus)watch(camera,viewDt);
     const small=focus&&focus.spec.body<.42&&!el('paths').checked;
     foliageUniforms.animalEye.value.set(focus?.x||0,0,focus?.z||0,small?1:0);
     display.update(camera,focus);
-    forage.update(camera,clock,quality,night);
-    const factor=[.8,1,1.17][quality];
-    // Detailed rigs have a second, smaller hysteresis band. A limited
-    // build queue per frame leaves a batched silhouette during handoff.
+    forage.update(camera,clock,min(quality,2),night);
+    const factor=[.8,1,1.17,1.08][quality];
+    selectDeer(camera,quality);
     for(const [a,m] of models){
-      if(a.slot<0||sq(a,eye)+(a.y-eye.y)**2>(m.radius+15)**2){
+      const deer=a.species==='deer';
+      const far=sq(a,eye)+(a.y-eye.y)**2>(m.radius+15)**2;
+      if(a.slot<0||(!deer&&m.detailed!==cinematic)||(far&&!(deer&&a===focus))){
         beastDispose(m.root);models.delete(a);
       }
     }
     pending=null;
     distant.begin();
     for(const a of animals){
-      if(models.has(a))continue;
+      const model=models.get(a),detailed=cinematic||closeDeer.has(a);
+      if(model?.detailed===detailed)continue;
       const radius=factor*(12+a.spec.body*39);
       const d2=sq(a,eye)+(a.y-eye.y)**2;
-      if(focus===a&&!panorama)rig(a,radius);
-      else if(d2<radius**2&&(!pending||d2<pending.d2))pending={a,radius,d2};
+      const watched=a===focus&&(!panorama||a.species==='deer');
+      const close=cinematic?d2<(a.species==='deer'?22:10)**2:
+        detailed&&a===candidates[0]?.a&&d2<8**2;
+      if(watched||close||(model&&!detailed))rig(a,radius,detailed);
+      else if(d2<radius**2&&(!pending||detailed&&!pending.detailed||detailed===pending.detailed&&d2<pending.d2))
+        pending={a,radius,d2,detailed};
     }
     if(pending&&!scheduled){
       scheduled=true;
@@ -255,6 +321,10 @@ export function createWoodland(scene,land,ecology,rocks){
       }
       model.radius=factor*(12+a.spec.body*39);
       const root=model.root;
+      // Never expose the inside of a skin during a cut to the meadow.
+      if(showcase&&a!==focus&&sq(a,eye)<(a.scale*a.spec.reach*1.05)**2){
+        root.visible=false;continue;
+      }
       if(d2<42**2)shadow.add(a);
       root.visible=true;
       const l=a.spec.body*a.scale*.59,dx=sin(a.yaw)*l,dz=cos(a.yaw)*l;
@@ -262,14 +332,15 @@ export function createWoodland(scene,land,ecology,rocks){
       const across=(ground(a.x+dz,a.z-dx)-ground(a.x-dz,a.z+dx))/(2*l);
       const climb=min(1,a.climb*5);
       root.rotation.set(-Math.atan(forward)*(1-climb)-climb*PI*.5,a.yaw,Math.atan(across)*.72*(1-climb),'YXZ');
-      root.position.set(a.x,a.y+.007,a.z);
+      const floor=model.detailed?fineFloor:ground;
+      root.position.set(a.x,floor(a.x,a.z)+a.climb+.007,a.z);
       if(a===focus||d2<38**2||life.time-(model.last??-1)>.095){
-        model.pose(a,life.time,model.last===undefined?.3:life.time-model.last);
+        model.pose(a,life.time,model.last===undefined?(model.detailed?1:.3):life.time-model.last,model.detailed?floor:undefined);
         model.last=life.time;
       }
     }
     distant.finish();shadow.finish();
   }
   return {life,nav,habitat,update,observe,release,nextAnimal,selectEvent,byType,display,
-    get focus(){return focus;},surfaceAt:forage.surfaceAt};
+    get focus(){return focus;},get showcase(){return showcase;},surfaceAt:forage.surfaceAt};
 }

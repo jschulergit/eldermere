@@ -36,6 +36,17 @@ h1{font-size:clamp(32px,3.1vw,64px);line-height:1.13;margin-right:14px;letter-sp
 #tour{gap:11px;font-weight:500;font-size:14px;line-height:1;height:45px;border-radius:30px;padding:0 22px 0 18px;background:#142628a8;border-color:#f4dcaba6}
 #tour:hover{background:#293e3feb}
 #tour svg{width:16px;color:var(--gold)}
+#stagView{height:45px;gap:10px;padding:0 18px 0 14px;white-space:nowrap;font-size:14px;font-weight:500;border-radius:30px}
+#stagView kbd{color:var(--gold);border-color:#f4dcab9c}
+#stagView[aria-pressed=true]{color:var(--gold);background:#132324bb;border-color:#f4dcaba6}
+@media(max-width:1550px){.tips span:nth-child(3){display:none}}
+@media(max-width:1390px){.tips span:last-child{display:none}}
+@media(max-width:1250px){.tips span:nth-child(2){display:none}}
+@media(max-width:1080px){#stagView .longLabel{display:none}}
+@media(max-width:850px){#stagView{height:38px;padding:0 12px;font-size:13px;gap:6px}}
+@media(min-width:611px) and (max-width:740px){.actions{gap:7px}.title h1{font-size:25px}}
+@media(max-width:390px){.actions{gap:5px}.actions #tour{padding:0 10px;gap:6px}#stagView{padding:0 8px}}
+@media(max-width:315px){#stagView kbd{display:none}}
 #timeToggle{color:var(--gold)}
 #cycleToggle{font-size:14px;font-weight:500;gap:8px;border-radius:32px;height:44px;padding:0 13px}
 #cycleToggle svg{color:var(--gold);width:19px}
@@ -147,6 +158,7 @@ dialog:has(#atlas:not([hidden])){width:min(990px,calc(94vh + 184px),94vw);paddin
 #closeups,#plantViews,#villageViews{display:grid;grid-template-columns:1fr 1fr;gap:clamp(5px,.9vh,9px)}
 .mapViews button{min-height:clamp(31px,5.1vh,46px);border-radius:8px;font-size:13px;font-weight:500;padding:6px 3px}
 #plantViews button,#villageViews button{color:var(--gold)}
+#villageViews button:last-child:nth-child(odd){grid-column:span 2}
 @media(max-width:815px){dialog:has(#atlas:not([hidden])){width:min(94vw,520px);padding:19px}.mapLayout{grid-template-columns:1fr;gap:18px}.mapViews button{min-height:35px}}
 @media(max-width:1150px){.tips{bottom:calc(100% + 4px);left:auto;right:0;transform:none;font-size:11px;gap:10px}.tips span:not(:first-child){display:none}.title button{margin-top:1px}}
 @media(max-width:850px){#compass,.tips{display:none}.orb{width:37px;height:37px}.brand{gap:9px;letter-spacing:.18em}.brand svg{width:36px;height:36px}#tour{height:38px;font-size:13px;padding:0 15px}}
@@ -156,3 +168,14 @@ dialog:has(#atlas:not([hidden])){width:min(990px,calc(94vh + 184px),94vw);paddin
 @media(max-width:850px){#cycleToggle{height:37px;font-size:13px;padding:0 10px;gap:6px}}
 @media(max-width:525px){.brand span{display:none}#cycleLabel{display:none}}
 @media(max-width:355px){.brand{display:none}nav{margin-left:auto}}
+#herdViews [value="showcase"]{grid-column:span 2}
+#engine:not(:empty){display:block;color:var(--gold)}
+
+#performance{position:fixed;top:clamp(60px,10vh,96px);left:var(--side);z-index:8;pointer-events:none;padding:15px 18px;min-width:245px;border:1px solid #f7e6b637;background:#0c171be6;color:#f5f3ec;border-radius:12px;box-shadow:0 8px 32px #0003;font:12px/1.5 system-ui,sans-serif}
+#performance[hidden]{display:none}
+#perfTitle{font-weight:600;letter-spacing:.03em}
+#perfMode{color:var(--gold);margin-left:12px;font-size:11px}
+#passTimes{display:grid;grid-template-columns:1fr auto;column-gap:16px;margin:10px 0 0;border-top:1px solid #fff2;padding-top:8px}
+#passTimes dd{font-variant-numeric:tabular-nums;text-align:right;margin:0}
+#passTimes dt{color:#cad5d6}
+@media(max-height:580px){#performance{top:10px;font-size:11px;line-height:1.28;padding:10px 14px}}

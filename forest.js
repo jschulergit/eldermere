@@ -2,6 +2,7 @@
 // regular model range, followed by simpler branches and four baked views.
 // World convention: metres, Y up. All tree anchors are terrain coordinates.
 import * as THREE from 'three';
+import {loadTexture} from './textures.js';
 import {barkAndLeafNormals,barkLibrary} from './bark.js';
 import {windGLSL,lightGLSL,foliageUniforms} from './foliage.js';
 
@@ -254,6 +255,19 @@ const transmission = `
         // This uses the bumped normal, so shaded bark retains its ridges.
         float skyWeight=clamp(.5+.5*dot(normal,viewMatrix[1].xyz),0.,1.);
         float skyKey=dot(normal,directionalLights[0].direction);
+        if(elderCinema>.5 && vArborFlutter.y>.026 && distance(vArborRest,cameraPosition)<38.){
+          // Damp ridges host moss on the sheltered side. Crustose lichen
+          // breaks at deep fissures in the scan and thins in the canopy.
+          vec3 worldN=normal*mat3(viewMatrix);
+          vec3 b=texture2D(barkColour,vMapUv*1.87+.32).rgb;
+          float crest=dot(b,vec3(.68,.95,.53));
+          float knots=.64*sin(dot(vArborRest,vec3(3.4,4.8,3.2)))+.36*cos(9.3*vArborRest.y-vArborRest.x);
+          float colony=smoothstep(.30,.56,crest+.135*knots);
+          float moisture=smoothstep(.018,.23,vArborFlutter.y)*(.69+.31*worldN.z);
+          float arbEncrust=colony*moisture*(1.-smoothstep(27.,38.,distance(vArborRest,cameraPosition)));
+          vec3 tint=mix(vec3(.76,1.16,.65),vec3(1.13,1.38,1.06),smoothstep(.57,.92,crest+.11*knots));
+          outgoingLight=mix(outgoingLight,outgoingLight*tint,arbEncrust);
+        }
         vec3 bounce=mix(vec3(.142,.119,.067),vec3(.23,.265,.29),skyWeight);
         outgoingLight+=diffuseColor.rgb*bounce*(.84+.45*skyKey)*mix(vec3(1.),vec3(.061,.089,.166),arbNight);
       }
@@ -358,6 +372,7 @@ function treeMaterials(tex,uniforms,level) {
   const common={ map:tex,side:THREE.DoubleSide,alphaTest:distant?.39:.38 };
   const lit=close?new THREE.MeshStandardMaterial({...common,vertexColors:true,roughness:.81}):
     new THREE.MeshLambertMaterial({ ...common,vertexColors:!distant });
+  lit.userData.arbor=uniforms;
   const depth=new THREE.MeshDepthMaterial({ ...common,depthPacking:THREE.RGBADepthPacking });
   for (const material of [lit,depth]) {
     const hero=(level===0||close) && material===lit;
@@ -374,7 +389,7 @@ function treeMaterials(tex,uniforms,level) {
         const shared='uniform float arbTime; varying vec2 vArborFlutter;\n'+
           (close?'#define ARBOR_CLOSE\n':'')+(material===lit?'#define ARBOR_LIT\nvarying vec3 vArborRest;\n':'');
         vertex+=shared+'attribute float flex; attribute vec2 arbBand; uniform vec4 barkSize;\n';
-        fragment+=shared+'uniform float arbNight;\n';
+        fragment+=shared+'uniform float arbNight,elderCinema;\n';
         if(close&&hero){
           vertex+='attribute vec4 arbJoin; varying vec3 vJoin;\n';
           fragment+='varying vec3 vJoin;\n';
@@ -474,6 +489,7 @@ export function treeInstances(scene,species,plants){
     bands.setUsage(THREE.DynamicDrawUsage);
     g.setAttribute('arbBand',bands);
     const m=batch(scene,g,materials[level],size,name+' / '+level);
+    m.userData.arborLevel=level;
     m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     m.instanceColor.setUsage(THREE.DynamicDrawUsage);
     m.frustumCulled=true;
@@ -534,7 +550,8 @@ export function treeInstances(scene,species,plants){
 }
 
 export function createForest(scene, trees) {
-  const loader = new THREE.TextureLoader();
+  const atlas=(name,srgb=false,anisotropy=1)=>loadTexture('arbor/'+name+'.webp',
+    {tiled:name==='branch-detail',srgb,anisotropy});
   const uniforms = {
     arbTime: { value: 0 },
     arbNight: { value: 0 },
@@ -554,12 +571,8 @@ export function createForest(scene, trees) {
     return readTrees(await r.arrayBuffer());
   };
   async function scan(name,width,height,mid,depth,tint){
-    const [albedo,normal,surface]=await Promise.all(['-colour.webp','-normal.jpg','-surface.jpg'].map(s=>loader.loadAsync(asset(name+s))));
-    for(const tex of [albedo,normal,surface]){
-      tex.wrapS=tex.wrapT=THREE.RepeatWrapping;
-      tex.anisotropy=4;
-    }
-    albedo.colorSpace=THREE.SRGBColorSpace;
+    const [albedo,normal,surface]=await Promise.all(['-colour.webp','-normal.jpg','-surface.jpg']
+      .map((suffix,i)=>loadTexture('arbor/'+name+suffix,{flipY:true,srgb:i===0})));
     return {
       barkColour:{value:albedo},barkNormal:{value:normal},barkSurface:{value:surface},
       barkSize:{value:new THREE.Vector4(width,height,mid,depth)},barkTint:{value:new THREE.Vector3(...tint)}
@@ -568,22 +581,13 @@ export function createForest(scene, trees) {
   const ready = Promise.all([
     geometry('woodland'),geometry('heartwood'),geometry('sprigs'),
     fetch(asset('collars.bin')).then(r=>r.arrayBuffer()).then(b=>new Float32Array(b)),
-    loader.loadAsync(asset('canopy.webp')),
-    loader.loadAsync(asset('far.webp')),
-    loader.loadAsync(asset('normals.webp')),
-    loader.loadAsync(asset('branch-normal.webp')),
-    loader.loadAsync(asset('branch-detail.webp')),
-    loader.loadAsync(asset('sprigs.webp')),
-    loader.loadAsync(asset('sprigs-normal.webp')),
+    atlas('canopy',true,4),atlas('far',true),atlas('normals'),
+    atlas('branch-normal',false,2),atlas('branch-detail',false,2),
+    atlas('sprigs',true,4),atlas('sprigs-normal',false,4),
     Promise.all([scan('pine',1.31,1.42,.65,.065,[1.31,1.29,1.22]),
       scan('oak',.98,1.98,.51,.055,[1.46,1.43,1.49]),
       scan('cherry',1.05,1.13,.47,.043,[1.17,1.19,1.24])])
   ]).then(([models,wood,twigs,collars,foliage,far,normals,relief,pores,leaf,veins,scans]) => {
-    for (const tex of [foliage,far,normals,relief,pores,leaf,veins])tex.flipY=false;
-    foliage.colorSpace=far.colorSpace=leaf.colorSpace=THREE.SRGBColorSpace;
-    foliage.anisotropy=leaf.anisotropy=veins.anisotropy=4;
-    pores.wrapS=pores.wrapT=THREE.RepeatWrapping;
-    relief.anisotropy=pores.anisotropy=2;
     uniforms.arbRelief.value=relief;
     uniforms.arbPores.value=pores;
     uniforms.arborNormalMap.value=normals;

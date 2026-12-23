@@ -1,5 +1,8 @@
 import * as T from 'three';
 import {lightField} from './lamps.js';
+import {groom,groomed} from './pelage.js';
+import {hart,hasHart,hartPigment,hartTint} from './hart.js';
+import {fieldCoat,hasCoat} from './fieldCoats.js';
 
 // Measurements are adult metres in bind pose. +Z faces the snout, Y is up.
 // A single skinned mesh carries each animal including its eyes and antlers.
@@ -11,7 +14,7 @@ const pelts=new T.MeshStandardMaterial({vertexColors:true,roughness:.81,side:T.D
 // Attenuate it before the footprint becomes smaller than a pixel.
 pelts.onBeforeCompile=shader=>{
   shader.vertexShader='attribute float guardScale; varying vec3 coatPoint;\n'+shader.vertexShader.replace('#include <begin_vertex>',
-    '#include <begin_vertex>\n coatPoint = position * guardScale;');
+    '#include <begin_vertex>\n coatPoint = position * abs(guardScale);if(guardScale<0.)coatPoint.x-=6.;');
   shader.fragmentShader='varying vec3 coatPoint;\n'+shader.fragmentShader.replace('#include <color_fragment>',`
     #include <color_fragment>
     vec3 fur=vec3(coatPoint.x,coatPoint.y-.16*coatPoint.z,coatPoint.z)*vec3(205.,196.,39.);
@@ -19,26 +22,60 @@ pelts.onBeforeCompile=shader=>{
     vec3 k=fract(floor(fur)*vec3(.11369,.13787,.10991));
     k+=dot(k,k.yzx+19.19);
     diffuseColor.rgb*=1.+w*.28*(fract((k.x+k.y)*k.z)-.5);
+    // Fawn markings follow a continuous patch of shoulder and flank fur.
+    if(coatPoint.x < -3.0){
+      vec2 uv=coatPoint.zy*vec2(9.2,14.);
+      uv.x+=floor(uv.y)*.41;
+      vec2 spot=fract(uv)-.5;
+      float delta=fract(sin(dot(floor(uv),vec2(35.1,83.4)))*2395.);
+      float opacity=1.-smoothstep(.0,.26,length(spot+vec2(.0,(delta-.5)*.43)));
+      float flank=smoothstep(.799,.906,coatPoint.y)*(1.-smoothstep(1.071,1.15,coatPoint.y));
+      flank*=1.-smoothstep(.259,.475,coatPoint.z);
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.83,.67,.45),flank*opacity*step(.15,delta));
+    }
   `);
 };
 lightField(pelts);
 const traits={
  // coat options, belly, saddle, height, hip z, shoulder z, stance width,
  // base of neck (y,z), head pivot (y,z), face length, muzzle drop, ear length
- deer:[[0xb76739,0x985334,0xab5831,0x874d2e],0xd3aa74,0x603923,1.18,-.46,.414,.13,.92,.43,1.565,.873,.36,.109,.215],
+ deer:[null,0xb8a086,0x3e2e27,1.18,-.46,.414,.13,.92,.43,1.565,.873,.36,.109,.215],
  goat:[[0xcf955e,0xf0e3c8,0x60382b,0xb07140,0x473935,0xe8d4b3,0x91604a],0xecd8ac,0x483127,.79,-.326,.308,.111,.632,.32,.989,.607,.307,.114,.159],
  fox:[[0xc45521,0xc3682b,0xad451e],0xf1dfc4,0x983a19,.416,-.214,.225,.068,.325,.246,.435,.445,.203,.038,.116],
  rabbit:[[0x957251,0x896648,0x796354],0xe4d5b9,0x594639,.232,-.098,.088,.055,.162,.095,.257,.183,.139,.031,.16],
  boar:[[0x584339,0x644636,0x463830],0x704c36,0x352928,.82,-.353,.313,.119,.585,.327,.663,.601,.441,.112,.157],
  squirrel:[[0xb65828,0xa44221,0xcc6024],0xf6d7b1,0x832b16,.133,-.052,.063,.031,.088,.067,.133,.117,.082,.014,.046]
 };
-export function makeBeast(species,seed,variant){
+// Share identical sculpt/coat combinations among individuals, while each
+// animal retains its own skeleton, stride phase and facial expressions.
+const forms=new Map();
+function retainForm(key,geo){
+  forms.delete(key);forms.set(key,geo);
+  geo.userData.holders=(geo.userData.holders||0)+1;
+}
+function releaseForm(geo){
+  if(!geo.userData.holders){geo.dispose();return;}
+  geo.userData.holders--;
+  // Keep a small warm set for a return flight. Never evict a skin still
+  // shared by another live member of the herd.
+  if(forms.size>12)for(const [key,entry] of forms){
+    if(entry.userData.holders)continue;
+    forms.delete(key);entry.dispose();
+    if(forms.size<=12)break;
+  }
+}
+export function makeBeast(species,seed,variant,cinematic=false){
  const deer=species==='deer',fox=species==='fox',rabbit=species==='rabbit',boar=species==='boar',squirrel=species==='squirrel';
  const young=variant==='young',buck=deer&&variant==='male',small=rabbit||squirrel,goat=species==='goat';
- const [palette,belly,dorsal,H,hip,shoulder,stance,ny,nz,hy,hz,L,drop,earH]=traits[species];
+ const [palette,belly,dorsal,H,hip,shoulder,stance,ny,nz,bindY,bindZ,L,drop,earH]=traits[species];
+ const red=cinematic&&deer&&hasHart,hy=red?1.305:bindY,hz=red?1.109:bindZ;
+ const field=cinematic&&hasCoat(species);
+ const cacheKey=species+'-'+variant+'-'+(seed%(deer?3:palette.length))+(goat?'-'+((seed>>>3)%6):'');
  let rng=seed>>>0;
  const random=()=>((rng=Math.imul(1664525,rng)+1013904223>>>0)/4294967296);
- const offset=random()*TAU,coat=young&&boar?0xa4612e:palette[Math.abs(seed)%palette.length|0];
+ const offset=random()*TAU;
+ const coat=deer?new T.Color(...hartPigment(buck,young)).multiplyScalar(.89*hartTint(seed)).getHex():
+   young&&boar?0xa4612e:palette[Math.abs(seed)%palette.length|0];
  const billy=goat&&variant==='male',pattern=goat?(seed>>>3)%6:0;
  const mark=goat&&(coat===0xf0e3c8||coat===0xe8d4b3)?0x583d2f:0xf4e4c7;
  const bones=[],pos=[],rgb=[],skin=[],weight=[],idx=[],C=new T.Color(),B=new T.Color();
@@ -55,7 +92,8 @@ export function makeBeast(species,seed,variant){
  const body=bone(null,'Spine',0,0,0);
  const neck=bone(body,'Neck',0,ny,nz);
  const head=bone(neck,'Skull',0,hy,hz);
- const ears=[],legs=[];
+ const ears=[],legs=[],eyes=[],types=[];
+ const region=(from,zone)=>{for(let j=from;j<pos.length/3;j++)types[j]=zone;};
  function vertex(b,x,y,z,color,tone=1,other=null,w=0){
    pos.push(x,y,z);
    if(typeof color==='number')C.setHex(color);else C.setHex(color[0]).lerp(B.setHex(color[1]),color[2]);
@@ -118,7 +156,7 @@ export function makeBeast(species,seed,variant){
     [-.22,.511,.231,.277],[-.05,.523,.237,.285],[.145,.543,.237,.304],[.294,.581,.225,.302],
     [.387,.58,.194,.269],[.482,.57,.148,.203],[.545,.563,0,0]]:
     [[-.129,.078,0,0],[-.107,.084,.04,.055],[-.06,.092,.057,.068],[0,.082,.054,.056],[.053,.081,.045,.051],[.089,.088,.039,.041],[.11,.091,0,0]];
- tube(body,(k,s,t)=>{
+ if(!field)tube(body,(k,s,t)=>{
    if(goat){
      // The piebald boundary curls around the ribs and varies between flanks.
      const side=(seed&4)?t:-t;
@@ -133,19 +171,15 @@ export function makeBeast(species,seed,variant){
    if(s<-.38)return [coat,belly,clamp((-s-.38)*2.8)];
    return [coat,dorsal,clamp((s-.28)*(boar?1.27:.81))];
  },silhouette.map(([z,y,w,h])=>[0,y,z,w,h]),24,.041);
- // The white spots on fawns break up the coat in forest light.
- if(deer&&young)for(const side of sides)for(let k=2;k<=9;k++)for(const a of [.17,.51,.94]){
-   const [z,y,w,h]=silhouette[k];
-   egg(body,ivory,side*w*cos(a),y+h*sin(a),z+.047*(random()-.5),.012,.017,.024,6);
- }
- if(boar)for(let i=0;i<79;i++){
+ const torsoVertices=pos.length/3;
+ if(boar&&!field)for(let i=0;i<79;i++){
    const k=2+Math.floor(random()*6),[z,y,w,h]=silhouette[k],next=silhouette[k+1],p=random();
    const x=(random()-.5)*.146,Y=y+h+(next[1]+next[3]-y-h)*p,Z=z+(next[0]-z)*p;
    tube(body,i%3?dorsal:coat,[[x,Y-.051,Z,.023],[x,Y-.006,Z-.027,.022],[x,Y+.013+.029*random(),Z-.093,0]],5);
  }
  const nr=deer?.155:goat?(billy?.131:.111):fox?.089:rabbit?.073:boar?.186:.043;
  const neckR=(t,w,h,b=neck,to,blend)=>[0,ny+t*(hy-ny),nz+t*(hz-nz),nr*w,nr*h,b,to,blend];
- tube(neck,(k,s)=>s<-.22?(deer?[coat,dorsal,.5]:belly):[coat,dorsal,clamp(s*.69)],
+ if(!field)tube(neck,(k,s)=>buck?[coat,dorsal,.76]:s<-.22?(deer?[coat,dorsal,.5]:belly):[coat,dorsal,clamp(s*.69)],
    [neckR(-.26,.22,.22,body),neckR(-.01,1.14,1.39,body,neck,.34),
     neckR(.19,1.17,1.45,neck,body,.17),neckR(.42,1.04,1.24),neckR(.76,.79,.93),
     neckR(.96,.72,.74,neck,head,.56),neckR(1.12,.33,.39,head),neckR(1.17,0,0,head)],18,.065);
@@ -166,27 +200,48 @@ export function makeBeast(species,seed,variant){
    }
    return s<-.33?[coat,boar?dorsal:belly,clamp((-s-.33)*2.77)]:[coat,dorsal,clamp(s*.34)];
  }
- tube(head,headColor,
+ if(!field)tube(head,headColor,
    profiles.map(([z,y,w,h])=>[0,hy+y*L,hz+z*L,w*L,h*L]),18,.024);
  const jaw=bone(head,'Jaw',0,hy-.2*L,hz+.29*L);
  const chin=goat&&!young?bone(head,'Beard',0,hy-.129,hz+.216):null;
  face(boar?dorsal:belly,0,-D-.077,.679,mw*.917,.099,.267,10,jaw);
- face(boar?0x6d4740:rabbit?0xa56555:goat?0x5a4440:ink,0,-D+.035,.982,mw*.87,boar?.126:.073,boar?.082:.065,12);
+ const noseStart=pos.length/3;
+ face(boar?0x6d4740:rabbit?0xa56555:goat?0x5a4440:ink,0,-D+.035,.982,mw*.87,boar?.126:.073,boar?.082:.065,cinematic?22:12);
+ region(noseStart,1);
  for(const s of sides){
    if(boar||deer||goat)face(ink,s*mw*.39,-D+.049,1.041,.028,.038,.015,7);
    const ex=wid*.706,ey=small?.056:.046,ez=.368;
    const eye=small?.088:fox?.067:goat?.076:deer?.063:.047;
-   face(boar?dorsal:fox?0x6c341c:small?0x866048:0xbf9860,s*ex,ey,ez,eye*.915,eye*1.28,eye*1.51);
+   const orb=bone(head,'Orbit '+s,red?s*.095:s*ex*L,hy+(red?.012:ey*L),hz+(red?.115:(ez+.03)*L));
+   eyes.push({b:orb,s});
+   const eyeStart=pos.length/3;
+   if(!field)face(boar?dorsal:fox?0x6c341c:small?0x866048:0xbf9860,s*ex,ey,ez,eye*.915,eye*1.28,eye*1.51);
    face(ink,s*(ex+.014),ey,ez+.017,eye*.962,eye,eye*1.238);
    face(fox?0xdb8e31:goat?0xdbab51:0x80502d,s*(ex+eye*.41),ey,ez+.038,eye*.916,eye*.831,eye*.967);
    if(goat)face(ink,s*(ex+eye*1.194),ey,ez+.037,eye*.245,eye*.252,eye*.765);
    else face(ink,s*(ex+eye*.57),ey,ez+.049,eye*.782,eye*.779,eye*(fox?.377:.869));
    face(0xfff7e6,s*(ex+eye*1.188),ey+eye*.39,ez+.048+eye*.43,.014,.014,.014,6);
-   if(fox){
+   if(cinematic){
+     region(eyeStart,1);
+     for(let j=eyeStart;j<pos.length/3;j++)skin[4*j]=orb.id;
+   }
+   if(field){
+     const blackLid=0x2e2018;
+     for(const side of [-1,1]){
+       const rim=[];
+       for(let j=0;j<=13;j++){
+         const a=j*PI/13;
+         rim.push([s*(ex+eye*(.38+.43*sin(a)))*L,hy+(ey+side*eye*.854*sin(a))*L,
+           hz+(ez+.041+eye*1.033*cos(a))*L,eye*L*(.082+.124*sin(a))]);
+       }
+       tube(head,side>0?blackLid:0x664831,rim,7);
+     }
+   }
+   if(fox&&!field){
      face(warm,s*.255,-.136,.182,.134,.129,.219);
      face(dorsal,s*.221,-.051,.491,.05,.086,.081);
    }
-   if(!boar)face(fox||small||goat?ivory:0x936449,s*mw*.565,-D-.024,.827,mw*.714,.078,.138);
+   if(!boar&&!field)face(fox||small||goat?ivory:0x936449,s*mw*.565,-D-.024,.827,mw*.714,.078,.138);
    if(boar&&variant!=='young'){
      const size=variant==='male'?1:.66;
      tube(head,0xffdfa1,[[.146,-.391,.73,.044],[.225,-.339,.788,.043],[.267,-.254,.8,.032],
@@ -202,11 +257,12 @@ export function makeBeast(species,seed,variant){
    const earRows=(w,h,off)=>[[0,.48],[.33,1],[.62,.844],[.84,rabbit?.667:.476],[1,0]].map(([p,r])=>
       [e.x,e.y+earH*p*h,e.z+earH*(off-.125*p*p),r*ewidth*w,r*ewidth*w*.37]);
    tube(e,(k,a)=>k>=3&&(rabbit||squirrel)||fox&&a>0?black:coat,earRows(1,1,0),10);
-   tube(e,boar?0x78473b:rabbit?0xd6917b:fox?warm:0xd6a984,earRows(.729,.875,.057),9);
+   tube(e,boar?0x744a41:rabbit?0xb47268:fox?0xa16b4f:0xb18873,earRows(.729,.875,.057),9);
    if(squirrel)for(let j=0;j<4;j++)tube(e,dorsal,[[e.x,e.y+.69*earH,e.z-.052*earH,ewidth*.464],
        [e.x+ewidth*.43*(j-2),e.y+earH*(1.18+random()*.254),e.z-earH*(.11+j*.046),0]],5);
  }
  if(goat){
+   const hornStart=pos.length/3;
    // Horn cores lean apart then sweep behind the withers. The transverse
    // growth ridges are modelled rings, tapering into the dark polished tips.
    const scale=(young?.163:billy?1:.542)*(.872+random()*.201);
@@ -221,6 +277,7 @@ export function makeBeast(species,seed,variant){
      }
      tube(head,(j,s)=>[j%2?0xa18a68:0xc8b191,0x493d34,clamp((j/rings)**2.4-.06*s)],path,10,.043);
    }
+   region(hornStart,3);
    if(!young){
      const length=(billy?.223:.082)*(.85+.22*random());
      const beard=pattern===0||pattern===5?dorsal:pattern===3?0xe9d4be:coat;
@@ -234,7 +291,7 @@ export function makeBeast(species,seed,variant){
    }
  }
  if(buck)for(const side of sides){
-   const antler=rows=>tube(head,(k,s)=>[0x64432b,0xf4d497,clamp((k+max(0,s*.39))/(rows.length-1))],
+   const antler=rows=>tube(head,(k,s)=>[0x493629,0xb99d79,clamp((k+max(0,s*.39))/(rows.length-1))],
      rows.map(([x,y,z,r])=>[x*side,hy+y,hz+z,r]),8,.18);
    const f=.014*random();
    antler([[.048,.063,.059,.038],[.072,.139,.081,.032],[.112,.219,.057,.028],[.15,.273,-.034,.025],
@@ -277,18 +334,19 @@ export function makeBeast(species,seed,variant){
    const f=bone(body,'Foot',x,footH,z);
    legs.push({front,s,c,k,h,f});
    const thick=deer?.089:goat?.066:boar?.107:rabbit?.044:fox?.051:.021;
-   if(!front&&small){
+   if(!front&&small&&!field){
      // Rabbits and squirrels carry most of their muscle in their haunches.
      egg(c,(i,s)=>[coat,belly,clamp((-s-.43)*1.93)],x*1.036,H*.464,z,thick*1.29,H*.433,H*.344,12);
    }
    const limb=(a,t,d,r,b,p)=>[x,t*H,z,d*thick,r*thick,a,b,p];
    const tones=(j,s)=>goat&&j>(front?5:6)&&pattern%2?ivory:fox&&j>3?0x33201c:small&&j>5?belly:j>6?dorsal:[coat,dorsal,clamp(.25*abs(s)+(j>4?.23:0))];
-   tube(c,tones,[
+   if(!field)tube(c,tones,[
      limb(c,.927,.016,.016,body,.94),limb(c,.82,.883,1.54,body,.51),limb(c,.702,1.04,front?1.48:1.97),
      limb(c,.588,.821,front?.984:1.43,k,.32),limb(k,.521,.675,.78),
      limb(k,.456,.536,.714,h,.24),limb(h,.31,.384,.482,k,.22),limb(h,.273,.397,.451),
      limb(f,.163,.286,.394,h,.39),limb(f,footH/H,.37,.38),limb(f,footH/H*.61,0,0)
    ],10);
+   const toes=pos.length/3;
    if(goat){
      for(const t of sides)egg(f,0x332720,x+t*.017,footH*.586,z+.013,.016,footH*.584,.044,8);
      egg(f,0x48352c,x,footH*.932,z-.014,.026,footH*.469,.025,7);
@@ -297,9 +355,17 @@ export function makeBeast(species,seed,variant){
      egg(f,dorsal,x,footH*.921,z-.027,.033,footH*.446,.032,7);
    }else{
      const pw=thick*(fox?.612:.583),len=(front||fox?1.13:1.84)*thick;
-     egg(f,fox?black:belly,x,footH*.544,z+len*.442,pw,footH*.539,len,8);
-     for(let j=-1;j<=1;j++)egg(f,fox?ink:warm,x+j*pw*.52,footH*.358,z+len*(1.343-.12*abs(j)),pw*.386,footH*.31,len*.294,6);
+     const paw=fox?black:rabbit?0x937355:0x7a371e;
+     egg(f,paw,x,footH*.544,z+len*.442,pw,footH*.539,len,field?14:8);
+     for(let j=-1;j<=1;j++){
+       const zz=z+len*(1.343-.12*abs(j)),xx=x+j*pw*.52;
+       egg(f,fox?ink:rabbit?0x9b8068:0x8c572f,xx,footH*.358,zz,pw*.386,footH*.31,len*.294,field?10:6);
+       if(field)tube(f,fox?0x29221b:0x6f533b,[
+         [xx,.39*footH,zz+len*.077,pw*.114],[xx,.28*footH,zz+len*.26,pw*.117],
+         [xx,.066*footH,zz+len*.42,0]],6);
+     }
    }
+   region(toes,4);
  }
  // A lifted acorn follows the paws into the seated gnawing pose.
  const nut=squirrel?bone(body,'Acorn',0,0,0):null;
@@ -307,6 +373,15 @@ export function makeBeast(species,seed,variant){
    egg(nut,0xb48039,0,0,0,.013,.019,.013,9);
    egg(nut,0x5f3919,0,-.012,0,.014,.009,.014,9);
    tube(nut,0x664725,[[0,-.018,0,.002],[.004,-.024,0,.001]],5);
+ }
+ const makeGeometry=()=>{
+ const config={young,buck,seed,ears,head,body,neck,jaw,tail,tip,legs,eyes,vertex,egg,tube,types,skin,
+   weight,pos,rgb,idx,hy,hz,ny,nz,H,deer,species};
+ if(red){
+   pos.length=rgb.length=idx.length=types.length=skin.length=weight.length=0;
+   hart(config);
+ }else if(field){
+   fieldCoat(config,{hip,shoulder,coat,belly,dorsal,L,drop,pattern,mark});
  }
  const geo=new T.BufferGeometry();
  // Finer underfur for the small species, keeping noise stable when posed.
@@ -316,7 +391,22 @@ export function makeBeast(species,seed,variant){
  geo.setAttribute('skinIndex',new T.Uint16BufferAttribute(skin,4));
  geo.setAttribute('skinWeight',new T.Float32BufferAttribute(weight,4));
  geo.setIndex(idx);geo.computeVertexNormals();
- const mesh=new T.SkinnedMesh(geo,pelts);mesh.name=species;
+ if(cinematic){
+   const detailed=groom(geo,config);
+   geo.dispose();
+   return detailed;
+ }
+ if(deer&&young){
+   // Reserve the negative channel for fawn pigment in low-detail coats.
+   for(let j=0;j<torsoVertices;j++)geo.attributes.guardScale.setX(j,-1);
+ }
+ return geo;
+ };
+ const geo=cinematic&&forms.has(cacheKey)?forms.get(cacheKey):makeGeometry();
+ // Drop intermediate loft arrays once their typed GPU buffers are built.
+ pos.length=rgb.length=skin.length=weight.length=idx.length=types.length=0;
+ if(cinematic)retainForm(cacheKey,geo);
+ const mesh=new T.SkinnedMesh(geo,cinematic?groomed:pelts);mesh.name=species;
  mesh.add(body.b);mesh.bind(new T.Skeleton(bones));
  mesh.boundingSphere=new T.Sphere(new T.Vector3(0,H*.727,0),H*2.49);
  mesh.castShadow=mesh.receiveShadow=true;
@@ -328,7 +418,7 @@ export function makeBeast(species,seed,variant){
  let lower=0,look=0,rest=0,sit=0,stalk=0,moving=0,berry=0,gnaw=0;
  let cycle=offset,lastDistance=0,lastClimb=0;
  const strideLimit=deer?3.44:goat?2.46:fox?1.7:boar?2.03:rabbit?.968:.711;
- function pose(a,time,dt){
+ function pose(a,time,dt,groundAt){
    const t=time+offset,v=a.speed||0,e=a.elapsed||0,state=a.state;
    const vertical=(a.climb||0)-lastClimb;
    lastClimb=a.climb||0;
@@ -342,7 +432,9 @@ export function makeBeast(species,seed,variant){
    sit+=(Number(up)-sit)*smoothing;
    lower+=((allFours&&!up?1:0)-lower)*smoothing;
    look+=(Number(state==='alert')-look)*smoothing;
-   rest+=(Number(state==='rest')-rest)*smoothing;
+   const liesDown=deer||(field&&goat);
+   const settle=liesDown&&!motion&&dt<.8?1-Math.exp(-max(0,dt)*2.76):smoothing;
+   rest+=(Number(state==='rest')-rest)*settle;
    stalk+=(Number(state==='hunt')-stalk)*smoothing;
    berry+=(Number(state==='forage'&&a.food?.kind==='berries')-berry)*smoothing;
    gnaw+=(Number(up&&state==='forage')-gnaw)*smoothing;
@@ -356,30 +448,42 @@ export function makeBeast(species,seed,variant){
    const leap=state==='pounce'?sin(PI*clamp(e/.53)):0;
    const rise=moving*((small?.154:rapid*.109)*bend-.019*cos(2*TAU*cycle));
    const wallow=boar&&a.food?.kind==='wallow'?rest:0;
-   const crouch=rest*(small?.036:fox?.113:.029)+stalk*.121+lower*(boar?.061:fox?.081:.034)+.195*wallow;
-   const tilt=sit*(squirrel?-.912:-.64)+.047*rapid*bounce*moving+.034*lower;
+   const folded=liesDown?rest*rest*(3-2*rest):0;
+   const crouch=rest*(small?.036:fox?.113:.029)+stalk*.121+lower*(boar?.061:fox?.081:.034)+.195*wallow+folded*(deer?.469:.382);
+   // Hindquarters rise first and forelegs unfold under the brisket.
+   const tilt=sit*(squirrel?-.912:-.64)+.047*rapid*bounce*moving+.034*lower+.27*folded*(1-folded);
    const bodyLift=H*(rise-crouch+.017*leap+.007*sin(3*t))+sit*(-hip)*.941;
    body.b.position.y=bodyLift+leap*H*.867;
    body.b.rotation.x=tilt;
-   body.b.rotation.z=wallow*.166*sin(t*2.61);
+   body.b.rotation.z=wallow*.166*sin(t*2.61)+.014*sin(t*1.289)*(1-moving)+.029*moving*bounce;
+   // The eye sits in a lid-shaped orbit. Its bony rim remains still.
+   const blink=max(0,cos(1.49*t+.5*sin(t*.85)))**107;
+   for(const {b} of eyes)b.b.scale.y=1-.963*blink;
+   const rot=root.rotation,scale=a.scale||1,yaw=a.yaw||0;
+   const groundY=(x,z)=>{
+     if(!groundAt||a.climb||!Number.isFinite(a.y))return 0;
+     const X=a.x+scale*(x*cos(yaw)+z*sin(yaw)),Z=a.z+scale*(z*cos(yaw)-x*sin(yaw));
+     return (groundAt(X,Z)-root.position.y)/scale+sin(rot.x)*z-sin(rot.z)*x;
+   };
    const chew=sin(t*10.2+sin(t*2.31));
    const neckY=ny*cos(tilt)-nz*sin(tilt)+bodyLift;
    const pulse=sin(2.17*t);
    const browsing=(deer?.31:goat?.271:boar?.197:fox?.218:rabbit?.178:0)/(a.scale||1);
-   const feedingHeight=targets[0]+berry*(browsing+.024*pulse);
+   const feedingHeight=targets[0]+berry*(browsing+.024*pulse)+(lower>.01?groundY(0,a.spec?.reach||hz)*.92:0);
    const feedAngle=asinSafe((feedingHeight-neckY)/reach);
-   const incline=neckAngle+.074*pulse+.127*look-.23*stalk-.662*rest;
+   const incline=(red?.945:neckAngle)+.054*pulse+.127*look-.23*stalk-(liesDown?.063:.662)*rest;
    const nPitch=(neckAngle-incline)*(1-lower)+(neckAngle-feedAngle+.022*chew)*lower;
    neck.b.rotation.set(nPitch-tilt,.156*sin(t*1.445)*(1-moving*.76),.024*cos(t*1.83));
-   head.b.rotation.set((targets[1]*lower+.032*chew*lower-.155*berry)-nPitch+.217*rest-.068*look,
+   head.b.rotation.set((targets[1]*lower+.032*chew*lower-.155*berry)-nPitch+(liesDown?.036:.217)*rest-.068*look,
      (.184*look+.058)*sin(t*2.167),.051*(1-moving)*sin(t*2.58));
    jaw.b.rotation.x=.092*lower*(1+chew)+.066*sit*(1+sin(t*14));
    // The beard sweeps back against the brisket as the nose reaches the grass.
    if(chin)chin.b.rotation.x=.936*lower-.831*berry+.195*moving+.053*pulse;
    for(const {e,s} of ears){
      const twitch=max(0,sin(3.71*t+s*2))**12;
-     e.b.rotation.set(-.276*rest-.69*moving*(small?1:.45)+.161*twitch,-s*.302,
-       -s*((deer?.926:goat?1.283:boar?.741:fox?.331:.203)+.14*twitch-.144*look));
+     e.b.rotation.set((red?-.61+.16*sin(t*1.74+s):0)-.214*rest-.69*moving*(small?1:.45)+.161*twitch,
+       s*(red?.22+.25*sin(t*1.812+s):-.302),
+       -s*((red?.732:deer?.926:goat?1.283:boar?.741:fox?.331:.203)+.14*twitch-.144*look));
    }
    tail.b.rotation.set(squirrel?.88*sit-.711*moving+.14*pulse:fox?.18*pulse:deer?-.18*look:goat?.166*sin(t*5)-.32*rest:.037*sin(t*6),
      .31*sin(t*3.1)+.161*moving*bounce,.148*cos(3.17*t));
@@ -397,18 +501,20 @@ export function makeBeast(species,seed,variant){
      const footY=footH+H*(swingHeight*moving*(boar?.123:small?.138:.141+.112*bound)+.632*leap);
      const y=c.y*cos(tilt)-c.z*sin(tilt)+body.b.position.y;
      const z=c.z*cos(tilt)+c.y*sin(tilt);
-     const Y=footY+(front?sit*H*1.149+gnaw*(.005*chew-.022):0);
-     const Z=c.z+offsetZ+(front?1:-1)*H*(.099*rest+.277*leap)+H*(front?-.181:.169)*sit+(front?gnaw*.028:0);
+   const Z=c.z+offsetZ+(front?1:-1)*H*(.099*rest+.277*leap)+H*(front?-.181:.169)*sit+(front?gnaw*.028:0)
+     +folded*H*(front?-.215:.331)+.043*s*H*(1-moving)*(1-folded);
+   const terrainY=max(-H*.20,min(H*.22,groundY(c.x,Z)));
+   const Y=footY+terrainY+(front?sit*H*1.149+gnaw*(.005*chew-.022):0)-c.x*sin(body.b.rotation.z);
      // Move the hock back on the hind limb, then solve the two upper
      // segments in the sagittal plane. Feet plant during the support stroke.
      const sign=front?-1:1;
-     const ankleZ=Z-sign*H*((front?.017:small?.215:.093)+.061*swingHeight*moving+.053*rest);
-     const ankleY=Y+max(.004,(y-Y)*(front?.354:.293));
+     const ankleZ=Z-sign*H*((front?.017:small?.132:.093)+.061*swingHeight*moving+.053*rest+folded*.151);
+     const ankleY=Y+max(.004,(y-Y)*(front?.354:.293))*(1-.66*folded);
      const dy=y-ankleY,dz=ankleZ-z,len=max(.001,hypot(dy,dz));
      const boundKnee=front?.099:small?.16:.158;
      const bow=sign*min(H*boundKnee,sqrt(max(.000123*H*H,((front?.202:small?.276:.247)*H)**2-.25*len*len)));
-     const kneeY=(y+ankleY)*.5+bow*dz/len;
-     const kneeZ=(z+ankleZ)*.5+bow*dy/len;
+     const kneeY=max(Y+.012,(y+ankleY)*.5+bow*dz/len)*(1-folded)+(Y+H*(front?.09:.113))*folded;
+     const kneeZ=((z+ankleZ)*.5+bow*dy/len)*(1-folded)+(z+sign*H*.114)*folded;
      // Rest-pose stations are translated to their solved centres, preserving
      // a level paw beneath each elastic leg.
      function anchor(j,Y,Z,r){
@@ -417,7 +523,15 @@ export function makeBeast(species,seed,variant){
      }
      const a1=atan2(z-kneeZ,y-kneeY),a2=atan2(kneeZ-ankleZ,kneeY-ankleY),a3=atan2(ankleZ-Z,ankleY-Y);
      anchor(c,y,z,a1*.472);anchor(k,kneeY,kneeZ,(a1+a2)*.286);anchor(h,ankleY,ankleZ,(a2+a3)*.366);
-     anchor(f,Y,Z,front?sit*(-.442):0);
+     h.b.scale.z=1;
+     if(folded){
+       // Fold the knees outside the brisket, keeping the pasterns inside.
+       k.b.position.x+=s*folded*H*.045;h.b.position.x+=s*folded*H*.052;
+       h.b.rotation.x+=a2*.89*folded;
+       h.b.scale.z=1+.17*folded;
+     }
+     const sole=groundAt&&!a.climb?atan2(groundY(f.x,Z-.05)-groundY(f.x,Z+.05),.1):0;
+     anchor(f,Y,Z,(front?sit*(-.442):0)+max(-.5,min(.5,sole))*(1-swingHeight*moving));
      if(front){
        f.b.position.x=f.x*(1-.393*gnaw);
        h.b.position.x=h.x*(1-.277*gnaw);
@@ -433,6 +547,6 @@ export function makeBeast(species,seed,variant){
 }
 function asinSafe(x){return Math.asin(max(-1,min(1,x)))}
 export function beastDispose(root){
- root.traverse(o=>{if(o.isSkinnedMesh){o.skeleton.dispose();o.geometry.dispose();}});
+ root.traverse(o=>{if(o.isSkinnedMesh){o.skeleton.dispose();releaseForm(o.geometry);}});
  root.removeFromParent();
 }

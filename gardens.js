@@ -70,24 +70,36 @@ export function createGardens(scene,land){
   }
   function quad(a,b,c,d){index.push(a,b,c,a,c,d);}
   function rod(a,b,R,r2,tint,n=5){
-    const axis=unit(b.map((q,i)=>q-a[i])),t=unit(cross(axis,Math.abs(axis[2])>.92?[0,1,0]:[0,0,1])),u=cross(axis,t);
+    const segment=b.map((q,i)=>q-a[i]),axis=unit(segment),t=unit(cross(axis,Math.abs(axis[2])>.92?[0,1,0]:[0,0,1])),u=cross(axis,t);
     const textured=R>.026;
     if(textured)begin(planks);
     const start=positions.length/3;
+    // Map the grain along the pole, even on the horizontal garden rails.
+    const bottom=(a[1]-.42*R)/1.56,top=bottom+(hypot(...segment)+.42*R+.48*r2)/1.56;
     for(let j=0;j<n+Number(textured);j++){
       const angle=turns*j/n,off=t.map((q,k)=>q*cos(angle)+u[k]*sin(angle));
       const m=start+j*2,next=start+((j+1)%n)*2;
       if(textured){
         v(a.map((x,k)=>x+off[k]*R-axis[k]*R*.42),0xb59c84,.73);
         v(b.map((x,k)=>x+off[k]*r2+axis[k]*r2*.48),0xc7af9d);
-        uv.push(angle*R*.68,a[1],angle*R*.68,b[1]);
+        uv.push(angle*R/1.56,bottom,angle*R/1.56,top);
         if(j<n)quad(m,m+2,m+3,m+1);
       }else{
         v(a.map((x,k)=>x+off[k]*R),tint,.62);v(b.map((x,k)=>x+off[k]*r2),tint);
         quad(m,next,next+1,m+1);
       }
     }
-    if(R>.036)for(let j=1;j<n-1;j++)index.push(start+1,start+2*j+1,start+2*j+3);
+    if(R>.036&&r2>0){
+      // Split the sawn end from the cylindrical chart. Reusing the side
+      // vertices gives every cap triangle zero UV area and a tilted normal.
+      const cap=positions.length/3;
+      for(let j=0;j<n;j++){
+        const src=(start+j*2+1)*3,angle=turns*j/n;
+        v([positions[src],positions[src+1],positions[src+2]],0xc7af9d);
+        uv.push(b[0]+r2*cos(angle)/1.56,b[2]+r2*sin(angle)/1.56);
+      }
+      for(let j=1;j<n-1;j++)index.push(cap,cap+j,cap+j+1);
+    }
     if(textured)end();
   }
   function board(p,w,h,d,col,yaw=0){

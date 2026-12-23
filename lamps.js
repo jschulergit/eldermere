@@ -17,6 +17,7 @@ const width=1280,outer=new Uint8Array(width*width*2);
 const villageLight=new T.DataTexture(outer,width,width,T.RGFormat);
 villageLight.minFilter=villageLight.magFilter=T.LinearFilter;
 villageLight.needsUpdate=true;
+export {field as townIrradiance,villageLight as villageIrradiance};
 function countryLamp(x,y,z,power,radius){
   const u=x*.5+639.5,v=z*.5+639.5,r=radius*.5;
   for(let j=Math.max(0,Math.floor(v-r));j<=Math.min(width-1,v+r);j++)
@@ -51,7 +52,7 @@ export function lightField(mat){
             f=rural.r*(1.-smoothstep(2.5,8.,abs(worldPt.y-rural.g*127.5)));
           }
           if(f>0.){
-            float energy=4.*f*f;
+            float energy=4.*f*f/(1.+1.15*f*f);
             float wrap=.86+.22*dot(normal,viewMatrix[1].xyz);
             outgoingLight+=diffuseColor.rgb*vec3(1.,.397,.108)*energy*wrap*townNight;
           }
@@ -62,11 +63,12 @@ export function lightField(mat){
 
 export function lamps(scene){
   const coords=[], sizes=[];
-  function source([x,y,z],power,radius,halo=0){
-    if(halo>0){
-      coords.push(x,y,z);
-      sizes.push(halo);
-    }
+  function halo(position,size){
+    coords.push(...position);
+    sizes.push(size);
+  }
+  function source([x,y,z],power,radius,size=0){
+    if(size>0)halo([x,y,z],size);
     if(x<-180||x>192||z<-155||z>133){
       countryLamp(x,y,z,power,radius);return;
     }
@@ -91,9 +93,10 @@ export function lamps(scene){
     const m=new T.PointsMaterial({size:1,transparent:true,blending:T.AdditiveBlending,
       color:0xff9f48,depthWrite:false,fog:false,opacity:.63});
     m.onBeforeCompile=s=>{
-      s.vertexShader='attribute float radius;varying float lampPhase;\n'+s.vertexShader
+      s.vertexShader='attribute float radius;varying float lampPhase;varying float lampDistance;\n'+s.vertexShader
         .replace('#include <project_vertex>',`
           #include <project_vertex>
+          lampDistance=length(mvPosition.xyz);
           lampPhase=dot(position,vec3(1.18,.41,3.96));
           mvPosition.xyz*=max(.55,1.-.34/max(.01,length(mvPosition.xyz)));
           gl_Position=projectionMatrix*mvPosition;`)
@@ -102,11 +105,12 @@ export function lamps(scene){
           gl_PointSize=clamp(gl_PointSize,4.,420.);
           #include <logdepthbuf_vertex>`);
       s.uniforms.lampTime=time;
-      s.fragmentShader='uniform float lampTime;varying float lampPhase;\n'+s.fragmentShader
+      s.fragmentShader='uniform float lampTime;varying float lampPhase;varying float lampDistance;\n'+s.fragmentShader
         .replace('#include <map_particle_fragment>',`
           float r=2.*length(gl_PointCoord-.5);
           float shimmer=.97+.035*sin(lampPhase+lampTime*6.24)+.025*sin(11.2*lampTime);
-          diffuseColor.a*=shimmer*(max(0.,exp(-4.71*r)-.0091)+.76*exp(-58.*r*r));`);
+          float haloGain=mix(.28,1.,smoothstep(3.,28.,lampDistance));
+          diffuseColor.a*=haloGain*shimmer*(max(0.,exp(-5.5*r)-.0041)+.68*exp(-94.*r*r));`);
     };
     const time={value:0};
     const batch=new T.Points(g,m);batch.name='Lantern halos';scene.add(batch);
@@ -116,5 +120,5 @@ export function lamps(scene){
       batch.visible=night>0;
     };
   }
-  return {source,finish};
+  return {source,halo,finish};
 }

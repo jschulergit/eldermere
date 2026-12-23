@@ -1,6 +1,8 @@
 import * as T from 'three';
+import {loadTexture,loadLayerSet} from './textures.js';
 import {lightField} from './lamps.js';
 import {towns} from './routes.js';
+import {adaptiveEarth,terrainLayers} from './relief.js';
 
 const N=2049, STEP=1.25, R=1280, C=128, COUNT=16;
 const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
@@ -10,12 +12,7 @@ const loadBytes=async path=>{
   return res.arrayBuffer();
 };
 export async function texture(name, tiled=true, srgb=false){
-  const t=await new T.TextureLoader().loadAsync('assets/'+name);
-  t.flipY=false;
-  if(tiled)t.wrapS=t.wrapT=T.RepeatWrapping;
-  t.anisotropy=tiled?4:1;
-  if(srgb)t.colorSpace=T.SRGBColorSpace;
-  return t;
+  return loadTexture(name,{tiled,srgb,anisotropy:tiled?4:1});
 }
 function pixels(tex){
   const c=document.createElement('canvas');c.width=c.height=N;
@@ -140,19 +137,25 @@ function gridIndex(level,pos,min,wet){
   }
   return new T.BufferAttribute(scratch.slice(0,i),1);
 }
-export function terrainMaps(){
+export async function terrainMaps(){
   const layers=['leafy_grass','seaside_rock','rock_ground','aerial_grass_rock','coast_sand_rocks_02'];
-  return Promise.all(layers.flatMap(id=>['diff','nor_gl'].map(type=>texture(id+'_'+type+'.jpg'))));
+  const [colors,normals,surface]=await Promise.all([
+    loadLayerSet(layers.map(id=>id+'_diff.jpg')),
+    loadLayerSet(layers.map(id=>id+'_nor_gl.jpg')),
+    texture('earth/surface.webp')
+  ]);
+  const maps=layers.flatMap((_,i)=>[colors[i],normals[i]]);
+  maps.surface=surface;
+  return maps;
 }
-export function terrain(scene,data,maps){
+export function terrain(scene,data,maps,bark){
   const uniforms={biomeAtlas:{value:data.biomes},coverAtlas:{value:data.cover}};
-  maps.forEach((m,i)=>uniforms['tile'+i]={value:m});
   const mat=new T.MeshLambertMaterial();
   mat.shadowSide=T.FrontSide;
   mat.onBeforeCompile=shader=>{
-    Object.assign(shader.uniforms,uniforms);
+    Object.assign(shader.uniforms,terrainLayers(uniforms,maps));
     shader.vertexShader='attribute float bank; varying float damp; centroid varying vec3 geoP;varying vec3 geoN;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n geoP=position;geoN=normal;damp=bank;');
-    shader.fragmentShader=Object.keys(uniforms).map(u=>'uniform sampler2D '+u+';').join('\n')+geoLib+shader.fragmentShader.replace('#include <map_fragment>',geoMix).replace('#include <normal_fragment_maps>','normal = normalize(mat3(viewMatrix)*worldN);');
+    shader.fragmentShader=geoLib+shader.fragmentShader.replace('#include <map_fragment>',geoMix).replace('#include <normal_fragment_maps>','normal = normalize(mat3(viewMatrix)*worldN);');
   };
   lightField(mat);
   const tiles=[],h=data.h;
@@ -187,26 +190,32 @@ export function terrain(scene,data,maps){
     scene.add(mesh);
     tiles.push({cx,cz,mesh,indices});
   }
+  const detail=adaptiveEarth(scene,data,maps,uniforms,geoLib,geoMix,lightField,bark);
   function update(camera,quality){
     const pos=camera.position;
     for(let k=0;k<tiles.length;k++){
-      let t=tiles[k],d=Math.hypot(pos.x-t.cx,pos.z-t.cz,Math.max(0,pos.y-300)*.32)/(quality===0?.77:quality===2?1.3:1);
+      let t=tiles[k],d=Math.hypot(pos.x-t.cx,pos.z-t.cz,Math.max(0,pos.y-300)*.32)/(quality===0?.77:quality===2?1.3:quality===3?2:1);
       t.mesh.geometry.setIndex(t.indices[d<255?0:d<518?1:d<1050?2:3]);
     }
+    detail(camera,quality,tiles);
   }
   return {update,maps};
 }
 const geoLib=`
+uniform sampler2D biomeAtlas,coverAtlas;
+uniform highp sampler2DArray earthColour,earthNormal;
 centroid varying vec3 geoP;
 varying float damp;
 varying vec3 geoN;
-vec3 tri(sampler2D t, vec3 p, vec3 w) {
- return texture2D(t,p.zy).rgb*w.x+texture2D(t,p.xz).rgb*w.y+texture2D(t,p.xy).rgb*w.z;
+vec3 soilColour(float layer,vec2 uv){return texture(earthColour,vec3(uv,layer)).rgb;}
+vec2 soilNormal(float layer,vec2 uv){return texture(earthNormal,vec3(uv,layer)).rg-.5;}
+vec3 tri(float layer, vec3 p, vec3 w) {
+ return soilColour(layer,p.zy)*w.x+soilColour(layer,p.xz)*w.y+soilColour(layer,p.xy)*w.z;
 }
-vec3 triN(sampler2D t,vec3 p,vec3 w) {
- vec2 a=texture2D(t,p.zy).rg-.5;
- vec2 b=texture2D(t,p.xz).rg-.5;
- vec2 c=texture2D(t,p.xy).rg-.5;
+vec3 triN(float layer,vec3 p,vec3 w) {
+ vec2 a=soilNormal(layer,p.zy);
+ vec2 b=soilNormal(layer,p.xz);
+ vec2 c=soilNormal(layer,p.xy);
  return vec3(0.,-a.y,a.x)*w.x+vec3(b.x,0.,-b.y)*w.y+vec3(c.x,-c.y,0.)*w.z;
 }
 `;
@@ -221,8 +230,8 @@ const geoMix=`
  vec3 weight=pow(abs(N),vec3(5.));weight/=dot(weight,vec3(1.));
  vec2 gp=geoP.xz;float vdist=length(geoP-cameraPosition);
  vec2 um=gp*.062+sin(gp.yx*.11)*.038;
- vec3 broad=texture2D(tile6,um).rgb;
- vec3 fine=texture2D(tile0,gp*.37).rgb;
+ vec3 broad=soilColour(3.,um);
+ vec3 fine=soilColour(0.,gp*.37);
  float contrast=(broad.g-.38)*.35+(fine.g-.51)*.43;
  float tint=clamp(bi.r+contrast*.58,0.,1.);
  float stone=smoothstep(.05,.94,bi.g+contrast*1.24);
@@ -234,12 +243,12 @@ const geoMix=`
  leaf=mix(leaf,vec3(.72,.585,.265),max(tint*2.-1.,0.));
  leaf*=clamp((fine.g*1.09+broad.g*.90+.093),.5,1.6);
  leaf+=vec3(.113,.062,.004)*cv.g;
- vec3 gravel=texture2D(tile4,gp*.24).rgb;
- vec3 coast=texture2D(tile8,gp*.059).rgb;
- vec3 cliff=tri(tile2,geoP*.081,weight)*1.04;
+ vec3 gravel=soilColour(2.,gp*.24);
+ vec3 coast=soilColour(4.,gp*.059);
+ vec3 cliff=tri(1.,geoP*.081,weight)*1.04;
  vec3 uplift=vec3(geoP.x,geoP.y+geoP.x*.32+sin(geoP.z*.037)*5.,geoP.z);
- vec3 strata=tri(tile8,uplift*vec3(.014,.031,.014),weight);
- float sediment=tri(tile2,geoP*.008,weight).g;
+ vec3 strata=tri(4.,uplift*vec3(.014,.031,.014),weight);
+ float sediment=tri(1.,geoP*.008,weight).g;
  cliff=cliff*vec3(1.,1.075,1.15)+.46*strata;
  cliff=cliff*(.6+gravel.g*.37+sediment*1.22)+vec3(.028);
  float snow=smoothstep(190.,236.,geoP.y+104.*(N.y-.63)+contrast*84.+(bi.r-.5)*72.+(sediment-.26)*128.);
@@ -260,24 +269,24 @@ const geoMix=`
  vec3 earth=gravel*vec3(1.03,.88,.71)+broad*vec3(.25,.24,.12);
  albedo=mix(albedo,earth*(1.-.38*damp),silt);
  path=max(path,silt);
- vec2 bn=texture2D(tile1,gp*.37).xy-.5;
- vec2 pn=texture2D(tile5,gp*.24).xy-.5;
- vec2 rn=texture2D(tile7,um).xy-.5;
+ vec2 bn=soilNormal(0.,gp*.37);
+ vec2 pn=soilNormal(2.,gp*.24);
+ vec2 rn=soilNormal(3.,um);
  vec2 nn=mix(bn*.52+rn*.6,pn*(.85-.29*rut),max(sand,path));
- vec3 detail=mix(vec3(nn.x,0.,-nn.y),triN(tile3,geoP*.081,weight)*1.65+triN(tile9,uplift*vec3(.014,.031,.014),weight)+triN(tile3,geoP*.008,weight)*.88,stone*(1.-path));
+ vec3 detail=mix(vec3(nn.x,0.,-nn.y),triN(1.,geoP*.081,weight)*1.65+triN(4.,uplift*vec3(.014,.031,.014),weight)+triN(1.,geoP*.008,weight)*.88,stone*(1.-path));
  // Fine grit and leaf litter use different texel scales from the broad
  // strata. Fade only their high frequencies, so they cannot swim at range.
  float closeDetail=1.-smoothstep(4.,42.,vdist);
  if(closeDetail>0.){
    vec2 local=mat2(.8,.6,-.6,.8)*gp*1.43;
-   vec3 grit=texture2D(tile4,local).rgb;
-   vec2 gritN=texture2D(tile5,local).xy-.5;
-   vec3 grassDetail=texture2D(tile0,local*.69).rgb;
-   vec2 blades=texture2D(tile1,local*.69).xy-.5;
+   vec3 grit=soilColour(2.,local);
+   vec2 gritN=soilNormal(2.,local);
+   vec3 grassDetail=soilColour(0.,local*.69);
+   vec2 blades=soilNormal(0.,local*.69);
    float groundCover=max(path,sand);
    vec2 slope=mat2(.8,-.6,.6,.8)*mix(blades*.36,gritN*.51,groundCover)*vec2(1.,-1.);
-   vec3 stoneDetail=tri(tile2,geoP*.83,weight);
-   vec3 fineNormal=mix(vec3(slope.x,0.,slope.y),triN(tile3,geoP*.83,weight)*1.13,stone);
+   vec3 stoneDetail=tri(1.,geoP*.83,weight);
+   vec3 fineNormal=mix(vec3(slope.x,0.,slope.y),triN(1.,geoP*.83,weight)*1.13,stone);
    float relief=mix(mix(grassDetail.g-.51,grit.g-.415,groundCover),stoneDetail.g-.255,stone);
    albedo*=clamp(1.+closeDetail*.67*relief,.73,1.35);
    detail+=fineNormal*closeDetail;

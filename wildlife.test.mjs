@@ -117,6 +117,24 @@ test('A low approach only displaces the animal to the stand-off distance',()=>{
   }
 });
 
+test('Cinematic observation keeps the lens clear without disturbing the subject',()=>{
+  const life=createLife(grid,land,habitat);
+  const stag=life.visit(life.samples.stags);
+  const other=stag.group.members.find(a=>a!==stag);
+  assert.ok(other);
+  const eye=a=>({x:a.x+.7,y:a.y+1.3,z:a.z});
+  Object.assign(stag,{state:'rest',duration:32,elapsed:0,food:null});
+  life.update(.05,eye(stag),16,stag,true);
+  assert.equal(stag.state,'rest');
+  assert.ok(!stag.retreat);
+  const camera=eye(other);
+  life.update(.05,camera,16,stag,true);
+  assert.ok(other.retreat);
+  for(let i=0;i<50;i++)life.update(.05,camera,16,stag,true);
+  assert.ok(Math.hypot(camera.x-other.x,camera.z-other.z)>=2.44);
+  assert.equal(stag.state,'rest');
+});
+
 test('Every route is checked for inward movement, including paths past the viewer',()=>{
   const a={x:4,y:0,z:0,spec:species.deer},eye={x:0,y:1,z:0};
   assert.ok(approaches(a,[{x:-12,z:0}],eye));

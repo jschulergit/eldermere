@@ -6,11 +6,13 @@ import * as T from 'three';
 export const foliageUniforms={
   elderClock:{value:0}, elderSun:{value:new T.Vector3()}, elderEye:{value:new T.Vector3()},
   elderDay:{value:1}, elderDew:{value:0}, elderReach:{value:1},
+  elderCinema:{value:0},eddyField:{value:null},eddyMix:{value:0},
   animalEye:{value:new T.Vector4()}
 };
 const smooth=T.MathUtils.smoothstep;
-export function updateFoliage(camera,light,hour,clock,quality,dt){
+export function updateFoliage(camera,light,hour,clock,quality,dt,cinema=false){
   const u=foliageUniforms;
+  u.elderCinema.value=+cinema;
   u.elderClock.value=clock;
   u.elderSun.value.copy(light.solar);
   u.elderEye.value.copy(camera.position);
@@ -28,6 +30,8 @@ export const windGLSL=`
 uniform float elderClock;
 uniform vec3 elderEye;
 uniform float elderReach;
+uniform float eddyMix;
+uniform sampler2D eddyField;
 vec2 elderWind(vec3 p){
   vec2 along=vec2(.935,.355);
   vec2 across=vec2(-along.y,along.x);
@@ -40,7 +44,9 @@ vec2 elderWind(vec3 p){
   float riffle=sin(track*1.97-crosswind*.79-elderClock*6.4+.48*p.y);
   float ripple=sin(crosswind*.46+front*.59+curve);
   float power=.14+gust*.95+.13*ripple+(.055+gust*.076)*riffle;
-  return along*power+across*(.09*ripple+.088*curve+.069*riffle);
+  vec2 velocity=along*power+across*(.09*ripple+.088*curve+.069*riffle);
+  if(eddyMix>.0)velocity+=eddyMix*(texture2D(eddyField,(p.xz+.5)/128.).xy*2.-1.);
+  return velocity;
 }
 `;
 

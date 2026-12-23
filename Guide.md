@@ -3,11 +3,23 @@ An original island for real-time flight in a desktop browser.
 
 ## Launch
 
-Open the standalone **Eldermere.html** in a desktop browser with WebGL 2 and hardware acceleration enabled. This edition includes all models, code and textures and works offline.
+Open the standalone **Eldermere.html** in a desktop browser with hardware acceleration enabled. The viewer uses WebGPU when available and falls back to WebGL 2. This edition includes all models, code and textures and works offline.
 
 For the source edition, extract the entire ZIP and use Node.js 20 or newer. Double-click **Launch Eldermere.cmd** on Windows, or run `node server.mjs 4196` from the extracted folder. Visit [Eldermere](http://127.0.0.1:4196/) in Chrome or Edge. The source edition's `index.html` loads separate modules and terrain files and requires the local server.
 
 If you edit the source, run `node portable.mjs` to rebuild the standalone HTML in the same folder.
+
+## Deer Pond in Cinematic
+
+Click **Stag showcase** beside Guided flight or press **C** to watch the resident stag from grass height. This activates Cinematic and closes the overhead trail grid. The **V** key returns to ordinary animal tracking. In the source edition, [start at Deer Pond](http://127.0.0.1:4196/#showcase) for the opening composition. Press **H** to hide or restore the interface. The same viewpoint appears under **M → Wildlife → Deer Pond · Cinematic**.
+
+On a fresh visit the stag rests for about 32 seconds of simulation time. He can then stand, forage or head to the water. The camera follows him. A return visit follows the live animal wherever he has moved. Reload the showcase link to restart the scene. Drag or use movement keys to leave observation mode. Hold **Z** for a slow approach.
+
+For a wider view, choose **M → Places → Deer Pond**. Press **N** for moonlight or **T** for a ten-minute day and night cycle. Start [at dawn](http://127.0.0.1:4196/?morning#showcase) for dew. Pressing **C** selects afternoon light when automatic time is off. Your graphics preset stays in effect as you fly away. Choose **Auto** in scene settings to restore adaptive quality.
+
+Cinematic uses the display's pixel ratio up to the device’s texture and render-target limits. Use **Scene settings → Renderer** to change backends. This reloads the island. Press **F8** for pass timings, texture payloads and live WebGPU terrain page counts. The **Terrain cache** setting adjusts the page budget in flight between 16 and 128 MiB. Its 48 MiB default covers the terrain tiles only.
+
+The viewer carries the original textures and KTX2 derivatives. For comparison, open [the original maps](http://127.0.0.1:4196/?textures=source#showcase) or [the WebGL 2 renderer](http://127.0.0.1:4196/?renderer=webgl#showcase). See the [rendering guide](Renderer.md) and [texture pipeline](tools/README.md) for details and checks.
 
 ## First flight
 
@@ -47,7 +59,7 @@ Press **0** to start beside an old oak. Hold **Z** and use **A** or **D** to mov
 
 Press **M** and choose **Wildlife**. Select [Goat herd](http://127.0.0.1:4196/#herd) or [Deer herd](http://127.0.0.1:4196/#stags) for a view across a whole pasture. Bright dots show active animals. Dim dots mark the last positions of animals in unloaded areas. Select either kind to visit. The map lists the population of each species and the number currently active nearby.
 
-Press **V** for an individual close-up, then press it again to switch animals. The arrows change species. **H** hides the controls. The observer camera is silent. Use movement keys, arrow keys or a mouse drag to take control. Hold **Z** to approach slowly. When you get within about eight feet at ground level, the animal steps back just far enough to give you about ten feet of room. Other herd members keep grazing. Animals ignore feeding, hunting and social routes that would bring them closer to a nearby viewer. **Escape** returns to Crown Vale.
+Press **V** for an individual close-up, then press it again to switch animals. The arrows change species. **H** hides the controls. The normal observer camera is silent. In the low Cinematic view, passing herd members give the camera a little room. Use movement keys, arrow keys or a mouse drag to take control. Hold **Z** to approach slowly. When you get within about eight feet at ground level, the animal steps back just far enough to give you about ten feet of room. Other herd members keep grazing. Animals ignore feeding, hunting and social routes that would bring them closer to a nearby viewer. **Escape** returns to Crown Vale.
 
 | Watch | What to look for |
 | --- | --- |
@@ -130,7 +142,7 @@ Open **Scene settings** with the sliders button and drag **Time of day** to see 
 
 Click the moon in the toolbar or press **N** to switch to night. Click the sun or press **N** again to restore your last daytime setting. To launch after dark, use the [nighttime link](http://127.0.0.1:4196/?night) with the local server. You can also press **N** in the standalone edition.
 
-Visit **9** for the moon and lantern reflections under Stonebridge. Try **3** or **0** for fireflies in the fields, or fly through the illuminated doors at **7** and **8**. The stars, cloud banks and moon render in the same directions in the sky and in the water. The moon appears larger than life for visibility. A shared volume of light around the town, keep and windmill lets hundreds of surfaces pick up the glow of nearby windows and lanterns.
+Visit **9** for the moon and lantern reflections under Stonebridge. Open [Harbour Lights](http://127.0.0.1:4196/?night&cinematic#sailboat) to see the stern lamp move with the sailboat. Its glow falls across the lower sail, rigging and hull. Choose **M → Places → Bridge Lantern** for the close-up, or [start beside the lantern at night](http://127.0.0.1:4196/?night&cinematic#lantern). Try **3** or **0** for fireflies in the fields, or fly through the illuminated doors at **7** and **8**. The stars, cloud banks and moon render in the same directions in the sky and in the water. The moon appears larger than life for visibility. A shared volume of light around the town, keep and windmill lets hundreds of surfaces pick up the glow of nearby windows and lanterns.
 
 ## Wind and morning light
 
@@ -145,6 +157,7 @@ Scene settings shows frame rate, render resolution, altitude, depth mode and the
 - **Auto** starts with a resolution budget and adjusts it using sustained frame rates. On slower systems it also reduces the cost of geometry, reflections, shadows and postprocessing.
 - **High** uses detailed vegetation, reflections and ambient occlusion.
 - **Ultra** extends the range of detailed vegetation and rocks and increases reflection and shadow resolution.
+- **Cinematic** adds high-resolution shadows, volumetric light, a screen-space diffuse bounce, temporal antialiasing, ground displacement, detailed animals and meadow plants. The camera meters the scene and adapts to changes in brightness. Look for fine hairs along the stag’s neck, grass bending around resting animals and ripples as they drink. Watched deer retain the detailed model in every preset. Performance, High and Ultra use that model on up to two, four and eight nearby deer respectively.
 - **Performance** uses a smaller render target, draws fine plant geometry over a shorter distance and skips multisampling and the heavier postprocessing passes.
 
 All modes try a 32-bit floating-point depth buffer. The viewer uses reversed Z when the browser also exposes clip control. Otherwise it uses standard Z, with a 24-bit fallback if the driver rejects 32-bit depth. The camera adjusts its clipping range with altitude and proximity to buildings. The browser's default canvas depth can differ from the depth buffer used to render the landscape.
@@ -170,6 +183,8 @@ The Priory and Great Hall have furnished interiors. The other buildings are exte
 The moon uses the LROC colour map from NASA’s [CGI Moon Kit](https://science.nasa.gov/svs/cgi-moon-kit/), visualized by Ernie Wright at NASA’s Scientific Visualization Studio with data from NASA, GSFC and Arizona State University. The star field is procedural.
 
 Eldermere has its own layout, models, roads, terrain and artwork. The setting was informed by the training settlement, port and ruined town described in the official [New Haven guide](https://uo.com/wiki/ultima-online-wiki/world/cities-and-towns/cities-and-towns-new-haven/), the farmland in [Ocllo](https://uo.com/wiki/ultima-online-wiki/world/cities-and-towns/cities-and-towns-ocllo/) and the hilly fishing island and inland sea in [UOGuide](https://www.uoguide.com/Ocllo). It contains no extracted Ultima Online terrain, characters or client assets.
+
+The forest floor includes [Tree Stump 01](https://polyhaven.com/a/tree_stump_01) and [Dead Tree Trunk](https://polyhaven.com/a/dead_tree_trunk) by Rob Tuytel and [Bark Debris 01](https://polyhaven.com/a/bark_debris_01) photographed by Greg Zaal and modeled by Jenelle van Heerden. These [Poly Haven CC0](https://polyhaven.com/license) scans use local mesh buffers and compressed colour, OpenGL normal, occlusion and roughness maps. The deer, other animals and coat textures were created for Eldermere. The packed earth surface atlas combines material details from the terrain set below.
 
 The following images are from [Poly Haven](https://polyhaven.com/license) under CC0. The terrain and architecture use locally compressed colour, normal and surface maps. The sky uses an encoded upper hemisphere of the original lighting panorama. The tree atlases, Priory textures, stained glass and heraldry were made for Eldermere.
 

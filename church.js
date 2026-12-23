@@ -1,4 +1,6 @@
 import * as T from 'three';
+import {pendingTexture} from './textures.js';
+import {BuildingSurface,buildingGrain,boardUV} from './buildingSurfaces.js';
 import {afterDark,lamps,lightField} from './lamps.js';
 
 // The priory occupies the old church plot. Coordinates are metres in the nave,
@@ -12,20 +14,16 @@ const unit=u=>mul(u,1/(hypot(...u)||1));
 const axes=[-1,1];
 
 function surfaces(time){
-  const lib={},pending=[],loader=new T.TextureLoader();
-  const textures=new Map();
+  const lib={},pending=[];
+  const fine=buildingGrain('stone',pending),grain=buildingGrain('timber',pending);
+  const textures=new Map([['stone-n',fine],['timber-n',grain]]);
   function tex(id,norm=false){
     const k=id+(norm?'-n':'');
     if(textures.has(k))return textures.get(k);
-    let resolve;
-    pending.push(new Promise(done=>{resolve=done;}));
-    const t=loader.load(new URL('./assets/priory/'+k+'.webp',import.meta.url).href,resolve,undefined,resolve);
-    if(!norm)t.colorSpace=T.SRGBColorSpace;
-    t.wrapS=t.wrapT=T.RepeatWrapping;t.anisotropy=8;
+    const t=pendingTexture('priory/'+k+'.webp',{srgb:!norm,flipY:true,anisotropy:8},pending);
     textures.set(k,t);
     return t;
   }
-  const fine=tex('stone',true);
   // A second, much finer relief map preserves close-range grain and tool marks.
   const injection=`
     vec3 localP = prioryLocal;
@@ -68,21 +66,20 @@ function surfaces(time){
     outgoingLight=mix(outgoingLight,m,.29+.62*interior);
   `;
   const base={side:T.DoubleSide,vertexColors:true};
-  for(const [k,s,rough,metal] of [['ashlar',.85,.84,0],['stone',.71,.81,0],['slate',.85,.64,.11],['timber',.66,.72,0],['flagstone',.48,.49,.03],['weave',.38,.9,0],['brass',.15,.32,.48]]){
+  for(const [k,s,rough,metal] of [['ashlar',1.16,.84,0],['stone',1.12,.81,0],['slate',.85,.64,.11],['timber',1.28,.72,0],['flagstone',.76,.49,.03],['weave',.48,.9,0],['brass',.15,.32,.48]]){
     const solid=k==='brass';
-    const material=lib[k]=new T.MeshStandardMaterial({...base,roughness:rough,metalness:metal,map:solid?null:tex(k),normalMap:solid?fine:tex(k,true),normalScale:new T.Vector2(s,s)});
+    const material=lib[k]=new BuildingSurface({...base,name:'Priory · '+k,roughness:rough,metalness:metal,map:solid?null:tex(k),normalMap:solid?fine:tex(k,true),normalScale:new T.Vector2(s,s)});
+    if(k==='timber')material.detail(grain,3.68,.77);
+    else material.detail(fine,k==='stone'?3.28:5.63,.59);
     if(solid){material.emissive.setHex(0x6b350b);material.emissiveIntensity=.08;}
     material.customProgramCacheKey=()=> solid?'priory-gilt-v6':'priory-v6';
+    const microrelief=material.onBeforeCompile;
     material.onBeforeCompile=p=>{
+      microrelief.call(material,p);
       p.uniforms.prioryClock=time;p.uniforms.chiselMap={value:fine};
       p.uniforms.night=afterDark;
       p.vertexShader='varying vec3 prioryLocal;\n'+p.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nprioryLocal=position;');
       p.fragmentShader='uniform sampler2D chiselMap; uniform float prioryClock,night; varying vec3 prioryLocal;\n'+p.fragmentShader
-       .replace('#include <normal_fragment_maps>',T.ShaderChunk.normal_fragment_maps.replace('mapN.xy *= normalScale;',`
-         mapN.xy *= normalScale;
-         float fineWeight=1.-smoothstep(4.,23.,length(vViewPosition));
-         mapN.xy+=(texture2D(chiselMap,vNormalMapUv*5.63).rg*2.-1.)*.59*normalScale*fineWeight;
-       `))
        .replace('#include <opaque_fragment>',injection+(solid?burnish:'')+'\n#include <opaque_fragment>');
     };
   }
@@ -129,6 +126,7 @@ export function createChurch(scene){
     const n=cross(sub(b,a),sub(d,a)),nx=abs(n[0]),ny=abs(n[1]),nz=abs(n[2]);
     if(nx+ny+nz<1e-9)return;
     const scale=1/(pitch[k]||1);
+    if(k===W&&!uv&&e)uv=boardUV(a,b,d,e,pitch[k]);
     const j=batch.p.length/3;
     if(!rgb.has(col))rgb.set(col,new T.Color(col));
     const color=rgb.get(col);

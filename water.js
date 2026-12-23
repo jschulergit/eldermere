@@ -135,6 +135,20 @@ export function water(scene,data,light,buffers){
   const u={reflection:{value:rt.texture},heightAtlas:{value:data.heightMap},waves:{value:ripples()},clock:{value:0},sun:{value:light.solar},moon:{value:light.moon},mirrorVP:{value:vp},gold:{value:0}};
   const mat=new T.MeshLambertMaterial();
   u.night={value:0};
+  const sips=Array.from({length:8},()=>new T.Vector4());
+  const lastSip=new WeakMap(),drops=[];
+  u.sips={value:sips};u.sipCount={value:0};
+  function drink(animals,t){
+    for(const a of animals){
+      const p=a.food;
+      if(a.state!=='drink'||!Number.isFinite(p?.edgeX)||t<(lastSip.get(a)||0))continue;
+      lastSip.set(a,t+.89+.19*Math.sin(a.id+t));
+      drops.push({x:p.edgeX+p.dx*.14,z:p.edgeZ+p.dz*.14,y:p.level||0,t});
+    }
+    while(drops.length&&(t-drops[0].t>2.36||drops.length>sips.length))drops.shift();
+    for(const [i,d] of drops.entries())sips[i].set(d.x,d.z,d.y,t-d.t);
+    u.sipCount.value=drops.length;
+  }
   mat.onBeforeCompile=s=>{
     Object.assign(s.uniforms,u);
     s.vertexShader='varying vec3 waterP;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\n waterP=position;');
@@ -191,7 +205,9 @@ export function water(scene,data,light,buffers){
       const w=Math.min([300,520,780][quality],width);
       poolRT.setSize(w,Math.max(1,Math.round(height*w/width)));
     },
-    update(renderer,cam,t,warmth,quality,force,night){
+    update(renderer,cam,t,warmth,quality,force,night,woodland,cinematic){
+      if(cinematic)drink(woodland.life.animals,t);
+      else u.sipCount.value=0;
       u.night.value=night;
       u.clock.value=t;u.gold.value=warmth;
       const interval=[3,2,1][quality];
@@ -212,7 +228,26 @@ export function water(scene,data,light,buffers){
     }
   };
 }
-const pondLib=`
+const drinkWaves=`
+uniform vec4 sips[8];
+uniform int sipCount;
+vec2 rings(vec3 p){
+  vec2 n=vec2(0.);
+  for(int i=0;i<8;i++){
+    if(i>=sipCount)break;
+    vec4 drop=sips[i];
+    if(abs(drop.z-p.y)>.04)continue;
+    vec2 delta=p.xz-drop.xy;
+    float r=max(.001,length(delta));
+    float t=drop.w;
+    float q=(r-.58*t);
+    float attenuation=exp(-33.*q*q-1.4*r)*smoothstep(.0,.17,t)*(1.-smoothstep(1.3,2.36,t));
+    n+=(delta/r)*sin(62.*q)*attenuation;
+  }
+  return n;
+}
+`;
+const pondLib=drinkWaves+`
 varying float depthToBed;
 varying vec3 waterP;
 uniform sampler2D waves,reflection;
@@ -227,7 +262,7 @@ const pondColor=`
  vec3 a=texture2D(waves,p*vec2(.113,.226)-clock*vec2(.017,.024)).rgb-.5;
  vec3 b=texture2D(waves,p.yx*.071+clock*vec2(.008,.016)).rgb-.5;
  vec3 c=texture2D(waves,p*.42-clock*vec2(.019,-.021)).rgb-.5;
- vec2 ripple=a.xy+b.yx*.83+c.xy*.46;
+ vec2 ripple=a.xy+b.yx*.83+c.xy*.46+1.63*rings(waterP);
  vec3 N=normalize(vec3(ripple.x*.125,1.,ripple.y*.132));
  float grazing=1.-clamp(dot(viewDir,N),0.,1.);
  float fresnel=.12+.85*pow(grazing,3.4);
@@ -252,7 +287,7 @@ const pondColor=`
  outgoingLight+=vec3(.51,.74,1.)*light*night*smoothstep(.02,.13,moon.y)*pow(glow,851.);
  diffuseColor.a=smoothstep(0.,.045,depthToBed)*mix(.14+.78*fresnel,.992,1.-exp(-dep*4.2));
 `;
-const waterLib=`
+const waterLib=drinkWaves+`
 varying vec3 waterP;
 uniform highp sampler2D heightAtlas;
 uniform sampler2D reflection,waves;
@@ -279,7 +314,7 @@ const waterColor=`
  vec3 nb=texture2D(waves,mat2(.89,.46,-.46,.89)*p*.028+t*vec2(.012,-.013)).rgb-.5;
  vec3 nc=texture2D(waves,p*.005-t*vec2(.006,.002)).rgb-.5;
  vec3 nd=texture2D(waves,p.yx*.21-t*vec2(.034,.05)).rgb-.5;
- vec2 ripple=na.xy+nb.xy+nd.yx*.54+nc.xy*.68;
+ vec2 ripple=na.xy+nb.xy+nd.yx*.54+nc.xy*.68+1.4*rings(waterP);
  vec3 N=normalize(vec3(ripple.x*.189,1.,ripple.y*.167));
  float grazing=1.-max(0.,dot(E,N));
  float fresnel=.105+.86*pow(grazing,3.3);

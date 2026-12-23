@@ -32,7 +32,9 @@ const village=[
   ['Kitchen Beds',[-121.12,6.72,35.11],[-121.5,5.83,26],null,'vegetables'],
   ['Grain Fields',[126.5,26.1,-23.75],[170,34.6,-23],null,'grain'],
   ['Grape Walk',[-121.27,6.47,45.74],[-121.27,6.95,33],null,'grapes'],
-  ['Priory Roses',[-153.37,6.62,45.43],[-153.68,8.73,35.6],null,'rosarium']
+  ['Priory Roses',[-153.37,6.62,45.43],[-153.68,8.73,35.6],null,'rosarium'],
+  ['Bridge Lantern',[14.28,10.11,60.94],[15.34,8.93,57.25],null,'lantern'],
+  ['Harbour Lights',[43.3,4.37,128.8],[25.6,5.72,118.6],null,'sailboat']
 ];
 const places=[...landmarks,...flora,...village],spots=[...places,...townStops,...bridgeStops,...animalStops];
 const route=[
@@ -54,7 +56,7 @@ export function pilot(canvas,camera,land,refresh,time,woodland){
   function note(s){clearTimeout(timeout);el('note').textContent=s;el('note').style.opacity=1;timeout=setTimeout(()=>el('note').style.opacity=0,1400);}
   function name(){
     const overKeep=at*route.length>=4&&at*route.length<9;
-    el('place').textContent=free?'Free flight':overKeep?'High Keep':spots[index][0];
+    el('place').textContent=free?'Free flight':overKeep?'High Keep':woodland.showcase&&collection()===animalStops?'Deer Pond':spots[index][0];
     const group=collection(),label=group===animalStops?'Wildlife':group===townStops?el('townAngle').selectedOptions[0].text:group===bridgeStops?el('bridgeAngle').selectedOptions[0].text:index===6||index===7?'Interior':'Viewpoint';
     el('eyebrow').textContent=tour?'Guided flight':at?'Flight paused':free?'Eldermere':label+'  ·  '+String(group.indexOf(spots[index])+1).padStart(2,'0')+' / '+group.length;
   }
@@ -65,6 +67,7 @@ export function pilot(canvas,camera,land,refresh,time,woodland){
   }
   function manual(){
     if(woodland.focus)woodland.release();
+    if(lens!==null)markPortrait(false);
     if(tour)setTour(false);
     at=0;
     if(!free){free=true;name();}
@@ -76,11 +79,38 @@ export function pilot(canvas,camera,land,refresh,time,woodland){
     const group=collection(),i=group.indexOf(spots[index]);
     jump(spots.indexOf(group[(i+group.length+delta)%group.length]));
   }
+  let lens=null;
+  function markPortrait(active,next=''){
+    el('stagView').setAttribute('aria-pressed',String(active));
+    if(el('loading')||(!active&&location.hash!=='#showcase'))return;
+    const url=new URL(location.href);
+    url.hash=active?'showcase':next||'';
+    try{history.replaceState(history.state,'',url);}catch{}
+  }
+  function normalLens(){
+    if(lens===null)return;
+    if(fov.value==='35'){fov.value=lens;fov.oninput();}
+    lens=null;
+  }
+  function seeStag(){
+    jump(spots.indexOf(animalStops[0]),woodland.selectEvent('showcase'));
+  }
   function jump(n,individual){
+    if(individual?.showcase){
+      if(el('paths').checked)woodland.display.setVisible(false);
+      if(lens===null)lens=fov.value;
+      fov.value=35;fov.oninput();
+      if(el('quality').value!=='3'){
+        el('quality').value='3';
+        el('quality').onchange?.();
+      }
+      if(el('loading')===null&&!el('autoTime').checked)time.afternoon();
+    }else normalLens();
     index=(n+spots.length)%spots.length;
+    markPortrait(!!individual?.showcase,spots[index][4]);
     free=false;at=0;setTour(false);
     if(collection()===animalStops){
-      woodland.observe(camera,spots[index][4],individual);
+      woodland.observe(camera,spots[index][4],individual);name();
       refresh();return;
     }
     woodland.release();
@@ -118,6 +148,7 @@ export function pilot(canvas,camera,land,refresh,time,woodland){
   el('fullscreen').onclick=fullscreen;
   el('timeToggle').onclick=()=>note(time.toggleTime());
   el('cycleToggle').onclick=()=>note(time.toggleAuto());
+  el('stagView').onclick=()=>{seeStag();canvas.focus();};
   el('tour').onclick=fly;el('prev').onclick=()=>adjacent(-1);el('next').onclick=()=>adjacent(1);
   const showLayer=merchantMap((spot,animal)=>{jump(spots.indexOf(spot),animal);close();},woodland,animalStops);
   places.forEach(([title,p,f,xy,slug],i)=>{
@@ -129,6 +160,7 @@ export function pilot(canvas,camera,land,refresh,time,woodland){
       const x=500+p[0]*1000/2560,y=500+p[2]*1000/2560;
       el('pins').insertAdjacentHTML('beforeend','<line x1="'+x+'" y1="'+y+'" x2="'+xy[0]*1000+'" y2="'+xy[1]*1000+'"/><circle cx="'+x+'" cy="'+y+'" r="6.5"/>');
     }
+    if(slug==='deerpond')b.title='View the herd from the opposite bank. Press C for the stag close-up.';
     b.onclick=e=>{e.stopPropagation();jump(i);close();};
     const group=xy?'chart':!slug?'closeups':village.includes(spots[i])?'villageViews':'plantViews';
     el(group).append(b);
@@ -176,8 +208,11 @@ export function pilot(canvas,camera,land,refresh,time,woodland){
     if(e.code==='KeyN')note(time.toggleTime());
     if(e.code==='KeyT')note(time.toggleAuto());
     if(e.code==='KeyP')woodland.display.toggle();
+    if(e.code==='KeyC')seeStag();
     if(e.code==='KeyV'){
-      if(woodland.focus){woodland.nextAnimal(camera);refresh();}
+      if(woodland.focus){
+        normalLens();woodland.nextAnimal(camera);markPortrait(false,spots[index][4]);name();refresh();
+      }
       else jump(spots.indexOf(animalStops[0]));
     }
     if(e.code==='Slash')open('controls');
@@ -192,9 +227,19 @@ export function pilot(canvas,camera,land,refresh,time,woodland){
   window.addEventListener('keyup',e=>keys.delete(e.code));
   function clearInput(){drag=false;keys.clear();velocity.setScalar(0);}
   const hash=location.hash.slice(1);
-  const subject=['waterhole','berries','pursuit','herd','stags'].includes(hash)?woodland.selectEvent(hash):null;
-  const start=hash==='grove'?9:Math.max(0,spots.findIndex(s=>s[4]&&s[4]===(subject?.species||hash)));
+  const subject=['waterhole','berries','pursuit','herd','stags','showcase'].includes(hash)?woodland.selectEvent(hash):null;
+  const findView=slug=>slug==='grove'?9:slug==='landing'?8:spots.findIndex(s=>s[4]&&s[4]===slug);
+  const start=Math.max(0,findView(subject?.species||hash));
   jump(start,subject);
+  window.addEventListener('hashchange',()=>{
+    const slug=location.hash.slice(1);
+    if(slug==='showcase'){
+      if(panel.open)close();seeStag();
+    }else{
+      const slot=slug?findView(slug):0;
+      if(slot>=0){if(panel.open)close();jump(slot);}
+    }
+  });
   const key=k=>Number(keys.has(k));
   function step(dt){
     if(panel.open)return;

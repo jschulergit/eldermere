@@ -1,11 +1,20 @@
 import * as T from 'three';
+import {openGPU,createNative,recover,backend} from './gpuNative.js';
+import {monitor,glTimers} from './profiler.js';
+import {configureTextures,texturesReady,textureStats} from './textures.js';
 import {landData,terrain,terrainMaps} from './terrain.js';
 import {createEcology} from './ecology.js';
 import {updateFoliage} from './foliage.js';
 import {createSky,water} from './water.js';
+import {createGusts} from './gusts.js';
+import {cascades} from './sunShadows.js';
 import {createForest} from './forest.js';
 import {buildArchitecture,villageTrees} from './architecture.js';
 import {createChurch} from './church.js';
+import {tracks} from './spoor.js';
+import {forestFloor} from './fallen.js';
+import {woodlandEdge} from './woodlandEdge.js';
+import {createPrairie} from './prairie.js';
 import {createMeadow} from './meadow.js';
 import {createWetlands} from './wetlands.js';
 import {createGrove} from './grove.js';
@@ -33,29 +42,58 @@ async function stage(n,message){
   el('phase').textContent=message;
   await nextFrame();
 }
-const V=T.Vector3;
+let gpu;
 async function run(){
   await stage(9,'Surveying the headlands');
-  const context=canvas.getContext('webgl2',{antialias:false,powerPreference:'high-performance',alpha:false});
-  if(!context)throw Error('WebGL 2 is required. Open the local demo in a browser with hardware acceleration.');
-  const buffers=selectBuffers(context);
-  const renderer=new T.WebGLRenderer({canvas,context,reversedDepthBuffer:buffers.reversed,alpha:false});
-  buffers.reversed=renderer.capabilities.reversedDepthBuffer;
+  gpu=await openGPU(canvas);
+  const context=gpu?null:canvas.getContext('webgl2',{antialias:false,powerPreference:'high-performance',alpha:false});
+  if(!gpu&&!context)throw Error('WebGPU or WebGL 2 is required. Open the local demo in a browser with hardware acceleration.');
+  configureTextures(gpu?.device||context);
+  const query=new URLSearchParams(location.search),mode=el('rendererMode'),budget=el('vtBudget');
+  mode.value=['webgl','webgpu'].includes(backend)?backend:'auto';
+  mode.onchange=()=>{
+    const url=new URL(location.href);
+    url.searchParams.delete('recovered');
+    url.searchParams.set('renderer',mode.value);
+    url.searchParams.set('vt',budget.value);
+    if(el('timings').checked)url.searchParams.set('stats','');else url.searchParams.delete('stats');
+    if(el('quality').value==='3')url.searchParams.set('cinematic','');else url.searchParams.delete('cinematic');
+    if(camera.userData.meadowFocus)url.hash='showcase';
+    location.assign(url);
+  };
+  budget.disabled=!gpu;
+  let selected=query.get('vt');
+  try{selected??=localStorage.getItem('eldermere.vt');}catch{}
+  if([...budget.options].some(o=>o.value===selected))budget.value=selected;
+  budget.onchange=()=>{
+    try{localStorage.setItem('eldermere.vt',budget.value);
+      if(query.has('vt')){const url=new URL(location.href);url.searchParams.set('vt',budget.value);history.replaceState(null,'',url);}
+    }catch{}
+  };
+  const api=gpu?'WebGPU':(query.has('recovered')||backend==='webgpu'?'WebGL 2 fallback':'WebGL 2');
+  const meter=monitor(api,textureStats);
+  const glMeter=gpu?null:glTimers(context,meter.put);
+  const buffers=gpu?{hdr:true,reversed:true,bits:'32F'}:selectBuffers(context);
+  const renderer=gpu?{toneMappingExposure:1}:new T.WebGLRenderer({canvas,context,reversedDepthBuffer:buffers.reversed,alpha:false});
+  if(!gpu)buffers.reversed=renderer.capabilities.reversedDepthBuffer;
   el('depthMode').textContent=buffers.bits+' depth'+(buffers.reversed?'  ·  Reversed Z':'  ·  Standard Z');
   renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.01;
-  renderer.shadowMap.enabled=true;
-  renderer.shadowMap.type=T.PCFShadowMap;
-  renderer.shadowMap.autoUpdate=false;
   let shaderError=false;
-  renderer.debug.onShaderError=(gl,prog,v,f)=>{
-    shaderError=true;
-    const info=gl.getShaderInfoLog(v)+'\n'+gl.getShaderInfoLog(f)+'\n'+gl.getProgramInfoLog(prog);
-    problem(info);throw Error(info);
-  };
+  if(!gpu){
+    renderer.shadowMap.enabled=true;
+    renderer.shadowMap.type=T.PCFShadowMap;
+    renderer.shadowMap.autoUpdate=false;
+    renderer.debug.onShaderError=(gl,prog,v,f)=>{
+      shaderError=true;
+      const info=gl.getShaderInfoLog(v)+'\n'+gl.getShaderInfoLog(f)+'\n'+gl.getProgramInfoLog(prog);
+      problem(info);throw Error(info);
+    };
+  }
   // Fade warm sunlit foreground into bluish aerial perspective, retaining
   // crisp silhouettes on short sight lines.
   T.ShaderChunk.fog_fragment=T.ShaderChunk.fog_fragment.replace('fogDensity * fogDensity * vFogDepth * vFogDepth','fogDensity * vFogDepth * (0.64 + fogDensity * vFogDepth * .41)');
   const scene=new T.Scene(),camera=new T.PerspectiveCamera(58,1,.45,3900);
+  if(gpu)camera.coordinateSystem=T.WebGPUCoordinateSystem;
   setDepthMode(camera,buffers.reversed);
   const sun=new T.DirectionalLight(0xffe1b9,3.1);
   const ambient=new T.HemisphereLight(0xd5e8ff,0xb59972,1.52);
@@ -85,13 +123,17 @@ async function run(){
   const harbour=createHarbour(scene,land.heightAt,keep.wood);
   const margins=fields(scene,land,ecology);
   const wildlife=createWildlife(scene,land.surfaceAt);
-  const [maps,sky]=await Promise.all([groundWait,skyWait,trees.ready,keep.ready,church.ready]);
+  const [maps,sky]=await Promise.all([groundWait,skyWait,trees.ready,keep.ready,church.ready,texturesReady()]);
   await stage(66,'Tracing the waterways');
   const rocks=createRocks(scene,land,{maps});
   await stage(71,'Finding woodland trails');
   const woodland=createWoodland(scene,land,ecology,rocks);
-  const ground=terrain(scene,land,maps);
-  const meadow=createMeadow(scene,woodlandFloor(woodland.surfaceAt),ecology);
+  const ground=terrain(scene,land,maps,trees.oakBark);
+  const imprints=tracks(scene,land,woodland),timber=forestFloor(scene,land,woodland);
+  const edge=woodlandEdge(scene,land,woodland,trees);
+  const meadow=gpu?null:createMeadow(scene,woodlandFloor(woodland.surfaceAt),ecology);
+  const prairie=gpu?null:createPrairie(scene,land,woodlandFloor(woodland.surfaceAt),ecology,woodland);
+  const gusts=gpu?null:createGusts(scene,land);
   const wetlands=createWetlands(scene,land,ground);
   const grove=createGrove(scene,land);
   const gardens=createGardens(scene,land);
@@ -107,22 +149,29 @@ async function run(){
       }
     });
   }
-  const sea=water(scene,land,light,buffers);
-  const draw=optics(renderer,camera,scene,light,buffers);
+  const sea=gpu?null:water(scene,land,light,buffers);
   let dirty=true,quality=1,scale=1;
   let slow=0,fast=0,holdUntil=0;
-  const maxSide=Math.min(context.getParameter(context.MAX_RENDERBUFFER_SIZE),renderer.capabilities.maxTextureSize);
+  const maxSide=gpu?gpu.device.limits.maxTextureDimension2D:Math.min(context.getParameter(context.MAX_RENDERBUFFER_SIZE),renderer.capabilities.maxTextureSize);
+  const cascaded=gpu?null:cascades(scene,sun,buffers,maxSide);
+  const draw=gpu?null:optics(renderer,camera,scene,light,buffers,sun,cascaded.close,land);
+  if(new URLSearchParams(location.search).has('cinematic'))el('quality').value='3';
   const auto=()=>el('quality').value==='auto';
   function resize(){
     const w=innerWidth,h=innerHeight;
-    const limit=auto()?2400000:[1300000,3200000,6600000][quality];
+    const limit=auto()?2400000:[1300000,3200000,6600000,Infinity][quality];
     const ratio=Math.min(Math.max(1,devicePixelRatio),maxSide/Math.max(w,h),Math.sqrt(limit/(w*h)))*scale;
-    renderer.setPixelRatio(ratio);renderer.setSize(w,h);sea.resize(w*ratio,h*ratio,quality);
+    if(gpu){
+      canvas.width=Math.max(1,Math.floor(w*ratio));canvas.height=Math.max(1,Math.floor(h*ratio));
+      canvas.style.width=w+'px';canvas.style.height=h+'px';
+    }else{
+      renderer.setPixelRatio(ratio);renderer.setSize(w,h);sea.resize(w*ratio,h*ratio,Math.min(quality,2));
+    }
     camera.aspect=w/h;camera.updateProjectionMatrix();dirty=true;
   }
   function applyQuality(){
     resize();
-    const size=Math.min(maxSide,[1536,3072,4096][quality]);
+    const size=Math.min(maxSide,[1536,3072,4096,3072][quality]);
     if(size!==sun.shadow.mapSize.x){
       sun.shadow.mapSize.set(size,size);sun.shadow.map?.dispose();sun.shadow.map=null;
     }
@@ -130,7 +179,9 @@ async function run(){
   }
   function setQuality(){
     quality=auto()?Number(buffers.hdr&&maxSide>=4096):+el('quality').value;
-    scale=1;applyQuality();
+    scale=1;
+    if(quality!==3)el('engine').textContent='';
+    applyQuality();
   }
   // Use sustained frame times, not GPU names. Lower resolution first, then
   // geometry and effects if the device still cannot hold a usable frame rate.
@@ -158,65 +209,75 @@ async function run(){
   });
   el('quality').onchange=setQuality;
   setQuality();
-  const target=new V(),ahead=new V();
-  const updateSun=()=>{
-    const p=camera.position,sc=sun.shadow.camera;
-    const span=p.y<35?185:p.y<180?316:p.y<540?551:1250;
-    camera.getWorldDirection(ahead);target.copy(p).addScaledVector(ahead,span*.49);
-    target.y=Math.max(20,Math.min(p.y,132));
-    if(p.y>800)target.set(0,55,0);
-    const snap=span/32;
-    target.x=Math.round(target.x/snap)*snap;target.z=Math.round(target.z/snap)*snap;target.y=Math.round(target.y/snap)*snap;
-    if(sun.target.position.distanceToSquared(target)>.01||dirty||sc.right!==span){
-      sun.target.position.copy(target);
-      Object.assign(sc,{left:-span,right:span,bottom:-span,top:span,near:10,far:3800});sc.updateProjectionMatrix();
-      sun.shadow.normalBias=span*.00072;sun.shadow.bias=buffers.reversed?.000023:-.000023;
-      dirty=true;
-    }
-    // Move the key light every frame, keeping the quality-dependent shadow
-    // and reflection cadence when the camera is still.
-    sun.position.copy(sun.target.position).addScaledVector(light.key,1800);
-  };
+  let native;
+  if(gpu){
+    await stage(81,'Preparing the WebGPU landscape');
+    land.nativeTerrain=true;
+    ground.update(camera,3,woodland,0);
+    native=await createNative(gpu,{camera,canvas,scene,land,light,sun,ambient,woodland,trees,maps,ecology,meter});
+  }
   let clock=9,prev=performance.now(),lastFps=prev,frames=0,total=0,warming=false;
   function frame(now){
     const dt=Math.min(.055,Math.max(0,(now-prev)/1000));prev=now;
     if(el('animate').checked)clock+=dt;
     motion.step(dt);
     const hour=time.sample();
-    light.update(hour);
+    const cinematic=quality===3,level=Math.min(quality,2);
+    light.update(hour,cinematic);
+    ground.update(camera,gpu?3:quality,woodland,dt);
     const {warmth,night}=light;
     if(!warming)woodland.update(camera,el('animate').checked?dt:0,hour,clock,quality,night,dt);
     cameraRange(camera,land,!!woodland.focus);
     camera.updateMatrixWorld();
-    const reach=updateFoliage(camera,light,hour,clock,quality,dt);
-    updateSun();
+    const reach=updateFoliage(camera,light,hour,clock,level,dt,cinematic);
+    if(!warming&&!gpu)gusts(camera,clock,cinematic);
+    cascaded?.update(camera,light,quality);
     scene.fog.density=light.density*Math.min(1,285/Math.max(1,camera.position.y-88));
-    ground.update(camera,quality);trees.update(camera,clock,quality,night,dt,el('paths').checked);
+    trees.update(camera,clock,level,night,dt,el('paths').checked);
     wetlands.update(camera);
     grove.update(camera,trees.reach);
     gardens.update(camera);
     roses.update(camera);
     planters.update(camera);
     residents.update(camera,clock,night);
-    underwood.update(camera);
-    rocks.update(camera,quality);harbour.update(clock,night);margins.update(camera,reach);church.update(clock,camera,night);
-    meadow.update(camera,reach);keep.update(clock,night,camera,quality);wildlife.update(clock,night,camera);sky.update(clock,warmth,night);
-    renderer.shadowMap.needsUpdate=dirty||total%[6,3,2][quality]===0;
-    sea.update(renderer,camera,clock,warmth,quality,dirty,night);
-    draw(clock,warmth,quality,night);
+    underwood.update(camera,cinematic);
+    if(!warming){
+      edge(camera,clock,quality);
+      timber(camera,cinematic);
+      imprints(camera,clock,night,cinematic);
+    }
+    rocks.update(camera,level);harbour.update(clock,night);margins.update(camera,reach);church.update(clock,camera,night);
+    meadow?.update(camera,reach,quality);
+    prairie?.update(camera,clock,el('animate').checked?dt:0,hour,quality);
+    keep.update(clock,night,camera,level);wildlife.update(clock,night,camera);sky.update(clock,warmth,night);
+    if(gpu){
+      native.render({clock,dt,hour,quality,vtMB:+budget.value,paths:el('paths').checked,exposure:renderer.toneMappingExposure});
+    }else{
+      sun.shadow.autoUpdate=!cinematic;
+      sun.shadow.needsUpdate=cinematic&&(dirty||total%3===0);
+      renderer.shadowMap.needsUpdate=!cinematic&&(dirty||total%[6,3,2][quality]===0);
+      glMeter.begin();
+      glMeter.run('Water reflections',()=>sea.update(renderer,camera,clock,warmth,level,dirty,night,woodland,cinematic));
+      if(cinematic)renderer.shadowMap.needsUpdate=true;
+      draw(clock,warmth,quality,night,glMeter);
+      glMeter.end();
+      meter.refresh({quality,width:canvas.width,height:canvas.height});
+    }
     dirty=false;total++;frames++;
     if(now-lastFps>1000){
       const fps=Math.round(frames*1000/(now-lastFps));
       adapt(fps,now);
       el('readout').textContent=fps+' fps  ·  '+canvas.width+' × '+canvas.height+'  ·  '+Math.round(camera.position.y)+' m above sea level';
-      el('depthMode').textContent=buffers.bits+' depth  ·  '+(buffers.reversed?'Reversed Z':'Standard Z')+'  ·  '+['Performance','High','Ultra'][quality];
+      el('depthMode').textContent=buffers.bits+' depth  ·  '+(buffers.reversed?'Reversed Z':'Standard Z')+'  ·  '+['Performance','High','Ultra','Cinematic'][quality];
       frames=0;lastFps=now;
     }
   }
   await stage(86,'Warming the light');
-  warming=true;
-  motion.alternate();
-  if(canRender())frame(performance.now());
+  if(!gpu){
+    warming=true;
+    motion.alternate();
+    if(canRender())frame(performance.now());
+  }
   await stage(94,'Preparing the grove');
   warming=false;
   motion.restore();
@@ -227,7 +288,12 @@ async function run(){
   const loading=el('loading');loading.style.opacity=0;loading.style.pointerEvents='none';
   setTimeout(()=>loading.remove(),750);
 
-  // Stop scheduling WebGL work even when the window remains visible behind
+  let nativeHandle;
+  function pump(now){
+    if(!rendering)return;
+    try{frame(now);nativeHandle=requestAnimationFrame(pump);}catch(error){recover(error);}
+  }
+  // Stop scheduling frames even when the window remains visible behind
   // another app. Focus and visibility events often arrive in pairs.
   function setRendering(active){
     if(rendering===active)return;
@@ -235,7 +301,7 @@ async function run(){
     time.setSuspended(!active);
     document.body.classList.toggle('suspended',!active);
     if(!active){
-      renderer.setAnimationLoop(null);
+      if(gpu)cancelAnimationFrame(nativeHandle);else renderer.setAnimationLoop(null);
       motion.clearInput();
       return;
     }
@@ -243,7 +309,7 @@ async function run(){
     // Exclude the gap from flight, wind and adaptive quality measurements.
     prev=lastFps=performance.now();
     frames=slow=fast=0;holdUntil=prev+2800;dirty=true;
-    renderer.setAnimationLoop(frame);
+    if(gpu)nativeHandle=requestAnimationFrame(pump);else renderer.setAnimationLoop(frame);
   }
   const suspend=()=>setRendering(false);
   const syncFocus=()=>setRendering(canRender());
@@ -254,4 +320,4 @@ async function run(){
   window.addEventListener('pageshow',syncFocus);
   syncFocus();
 }
-run();
+run().catch(e=>{if(gpu)recover(e);else window.problem(e.stack||String(e));});

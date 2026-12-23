@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 const work=path.dirname(fileURLToPath(import.meta.url)),root=work;
-const target=path.join(work,'Eldermere.html');
+if(process.argv.slice(2).some(arg=>arg!=='--test'))throw Error('Only --test is supported');
+const target=path.join(work,process.argv.includes('--test')?'Eldermere.test.html':'Eldermere.html');
 const read=name=>fs.readFileSync(path.join(root,name),'utf8').replace(/^\uFEFF/,'');
 function files(dir){
   return fs.readdirSync(path.join(root,dir),{withFileTypes:true}).flatMap(entry=>{
@@ -12,25 +13,27 @@ function files(dir){
     return entry.isDirectory()?files(key):[key];
   });
 }
-const assets=files('assets').sort();
+const assets=[...files('assets'),...files('assets-ktx')].sort();
 const app=fs.readdirSync(root).filter(f=>f.endsWith('.js')).sort();
 const lib=files('lib').filter(f=>f.endsWith('.js')).sort();
-const docs=['Guide.md','lib/LICENSE'].map(d=>'<script type="text/plain" data-file="'+d+'">\n'+read(d).replace(/<\/script/gi,'<\\/script')+'\n</script>').join('\n');
+const docs=['Guide.md','Showcase.md','lib/LICENSE','tools/README.md','assets-ktx/basis/LICENSE.txt'];
+if(fs.existsSync(path.join(root,'Renderer.md')))docs.push('Renderer.md');
+const notes=docs.map(d=>'<script type="text/plain" data-file="'+d+'">\n'+read(d).replace(/<\/script/gi,'<\\/script')+'\n</script>').join('\n');
 const js={};
 for(const name of [...app,...lib]){
   const dir=path.posix.dirname(name);
   // Preserve ES modules and named exports. Blob modules cannot resolve relative
   // paths, so refer to all siblings by their entries in the in-memory map.
   const code=read(name)
-    .replace(/\bfrom\s*(['"])\.\/([a-zA-Z0-9._/-]+\.js)\1/g,(_,quote,sibling)=>
-      'from '+JSON.stringify('elder/'+path.posix.join(dir,sibling)))
+    .replace(/(\bfrom\s*|\bimport\s*(?:\(\s*)?)(['"])\.\/([a-zA-Z0-9._/-]+\.js)\2/g,(_,prefix,quote,sibling)=>
+      prefix+JSON.stringify('elder/'+path.posix.join(dir,sibling)))
     .replace(/new URL\(\s*'\.\/assets\/(masonry|priory)\/'\s*\+\s*(\w+)\s*\+\s*'(\.\w+)'\s*,\s*import\.meta\.url\s*\)\.href/g,
       (_,folder,key,ext)=>"globalThis.elderAsset('assets/"+folder+"/'+"+key+"+'"+ext+"')")
     .replace(/const base = new URL\('\.\/assets\/arbor\/', import\.meta\.url\);\s*const asset = path => new URL\(path, base\)\.href;/,
       "const asset = path => globalThis.elderAsset('assets/arbor/'+path);")
     .replace(/(fetch|loadAsync)\(\s*'assets\/'\s*\+\s*(\w+)\s*\)/g,
       (_,fn,arg)=>fn+"(globalThis.elderAsset('assets/'+"+arg+"))");
-  if(!name.startsWith('lib/')&&/import\.meta\.url|\bfrom\s*['"]\.\//.test(code))throw Error('Unmapped relative URL in '+name);
+  if(!name.startsWith('lib/')&&/import\.meta\.url|(?:\bfrom|\bimport\s*\(?)\s*['"]\.\//.test(code))throw Error('Unmapped relative URL in '+name);
   js['elder/'+name]=code;
 }
 const html=read('index.html')
@@ -39,11 +42,12 @@ const html=read('index.html')
   .replace('src="./assets/chart.jpg"','data-embedded="assets/chart.jpg"');
 const parts=html.split('<script type="module" src="./main.js"></script>');
 if(parts.length!==2||!parts[0].includes('data-embedded="assets/chart.jpg"'))throw Error('Viewer entry or map changed.');
-const types={'.jpg':'image/jpeg','.webp':'image/webp','.png':'image/png','.bin':'application/octet-stream'};
+const types={'.jpg':'image/jpeg','.webp':'image/webp','.png':'image/png','.bin':'application/octet-stream',
+  '.ktx2':'image/ktx2','.wasm':'application/wasm','.txt':'text/plain;charset=utf-8'};
 const file=fs.openSync(target,'w');
 const write=text=>fs.writeFileSync(file,text);
 try{
-  write(parts[0]+'\n'+docs+'\n');
+  write(parts[0]+'\n'+notes+'\n');
   write('<script id="sources" type="application/json">'+JSON.stringify(js).replace(/</g,'\\u003c')+'</script>\n');
   for(const name of assets){
     const type=types[path.extname(name)];
@@ -61,14 +65,20 @@ try{
     for(let i=0;i<raw.length;i++)result[i]=raw.charCodeAt(i);
     return result;
   }
+  // Leave unused fallbacks encoded. Keep one URL per requested asset, and
+  // drop its original script node so its base64 text can be reclaimed.
   const resources=new Map();
   for(const tag of document.querySelectorAll('script[data-path]')){
-    resources.set(tag.dataset.path,URL.createObjectURL(new Blob([decode(tag.textContent)],{type:tag.dataset.mime})));
-    tag.remove();
+    resources.set(tag.dataset.path,tag);
   }
   globalThis.elderAsset=path=>{
-    if(!resources.has(path))throw Error('Missing packed asset '+path);
-    return resources.get(path);
+    const item=resources.get(path);
+    if(!item)throw Error('Missing packed asset '+path);
+    if(typeof item==='string')return item;
+    const url=URL.createObjectURL(new Blob([decode(item.textContent)],{type:item.dataset.mime}));
+    resources.set(path,url);
+    item.remove();
+    return url;
   };
   for(const image of document.querySelectorAll('img[data-embedded]'))image.src=elderAsset(image.dataset.embedded);
   const sourceTag=document.getElementById('sources');
@@ -86,4 +96,4 @@ try{
 </script>`);
   write(parts[1]);
 }finally{fs.closeSync(file)}
-console.log({modules:Object.keys(js).length,assets:assets.length,bytes:fs.statSync(target).size});
+console.log({file:path.basename(target),modules:Object.keys(js).length,assets:assets.length,bytes:fs.statSync(target).size});

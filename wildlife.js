@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import {foliageUniforms} from './foliage.js'
 
 const { cos, sin, PI } = Math, TAU = 2*PI
 const { smoothstep } = THREE.MathUtils
@@ -193,8 +194,8 @@ function soar(group) {
 function nearGround(group,surfaceAt) {
   const insects = animal('Butterflies',128,group)
   const g = new THREE.BufferGeometry()
-  const points = new THREE.BufferAttribute(new Float32Array(256*3),3)
-  const glint = new THREE.BufferAttribute(new Float32Array(256*2),2)
+  const points = new THREE.BufferAttribute(new Float32Array(1215*3),3)
+  const glint = new THREE.BufferAttribute(new Float32Array(1215*2),2)
   points.setUsage(THREE.DynamicDrawUsage)
   glint.setUsage(THREE.DynamicDrawUsage)
   g.setAttribute('position',points)
@@ -220,7 +221,7 @@ function nearGround(group,surfaceAt) {
         #include <colorspace_fragment>
       }`
   }))
-  seeds.name = 'Drifting seeds'
+  seeds.name = 'Drifting seeds and sunlit pollen'
   seeds.frustumCulled = false
   group.add(seeds)
   const mx = new THREE.Matrix4(), insect = new THREE.Object3D()
@@ -259,6 +260,26 @@ function nearGround(group,surfaceAt) {
           const flap = .54+.81*sin(cycle)*(.68+.32*cos(b))
           mx.compose(insect.position,insect.quaternion,insect.scale)
           setFlight(insects,mx,flap,flap)
+        }
+      }
+      // Light pollen rises in puffs over warm meadow patches. Low,
+      // backlit views catch the particles against the darker tree line.
+      if(foliageUniforms.elderCinema.value&&h.grass>.51){
+        const sun=foliageUniforms.elderSun.value
+        const age=(s+t*.149)%1
+        for(let j=0;j<12;j++){
+          const phase=175*s+2.39996*j
+          const f=phase+t*.89
+          const radius=.11+.47*age+.049*j
+          v.set(u+3.3*(age-.5)+cos(phase)*radius+.13*sin(f),
+            h.y+.48+1.54*age+.48*sin(phase*2.1)+.125*cos(f),
+            w+1.28*(age-.5)+radius*sin(phase)+.13*cos(f*.71))
+          const d=eye.distanceTo(v)
+          if(d<.32||d>11)continue
+          const forward=Math.max(0,((v.x-eye.x)*sun.x+(v.y-eye.y)*sun.y+(v.z-eye.z)*sun.z)/d)
+          const sparkle=(.095+.50*forward**4)*sin(PI*age)**2*(1-smoothstep(d,4,11))
+          points.setXYZ(n,v.x,v.y,v.z)
+          glint.setXY(n++,-.31+.12*cos(phase),daylight*sparkle)
         }
       }
       for (let j=0; j<3; ++j) {

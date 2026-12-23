@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import {pendingTexture} from './textures.js';
+import {BuildingSurface,buildingGrain,boardUV} from './buildingSurfaces.js';
 import {greatHall} from './great-hall.js';
 import {lamps,lightField,afterDark} from './lamps.js';
 import {towns,bridges} from './routes.js';
@@ -39,45 +41,42 @@ export function buildArchitecture(scene,heightAt){
   let seed=67381;
   const rnd=()=>((seed=Math.imul(1664525,seed)+1013904223>>>0)/4294967296);
   const materials={}, pitch={stone:3.38,tile:3.14,slate:5.85,wood:1.56,plaster:3.4,paving:3.48,floor:1.86,solid:1,glow:1,gold:1,cloth:1};
-  const loader=new THREE.TextureLoader(),wait=[];
+  const wait=[];
   function mapFor(name,colour=false){
-    let resolve,reject;
-    wait.push(new Promise((yes,no)=>{resolve=yes;reject=no}));
-    const tex=loader.load(new URL('./assets/masonry/'+name+'.jpg',import.meta.url).href,resolve,undefined,reject);
-    tex.wrapS=tex.wrapT=THREE.RepeatWrapping;
-    if(colour)tex.colorSpace=THREE.SRGBColorSpace;
-    tex.anisotropy=8;
-    return tex;
+    return pendingTexture('masonry/'+name+'.jpg',{srgb:colour,flipY:true,anisotropy:8},wait);
   }
+  const mineral=buildingGrain('stone',wait),grain=buildingGrain('timber',wait);
+  // Primary normal strength, fine normal, UV frequency and grain strength.
+  const relief={
+    stone:[1.2,mineral,4.14,.62],paving:[1.35,mineral,4.35,.72],plaster:[.86,mineral,4.8,.52],
+    tile:[1.04,mineral,4.1,.38],slate:[.89,mineral,6.6,.44],floor:[.94,mineral,3.25,.57],
+    wood:[1.12,grain,3.26,.74]
+  };
   for(const kind of Object.keys(pitch)){
-    const map=pitch[kind]>1?mapFor(kind,true):null;
+    const [strength,detail,scale,amount]=relief[kind]||[1];
+    const map=detail?mapFor(kind,true):null;
     const arm=map?mapFor(kind+'-arm'):null;
-    const strength=({stone:1.2,wood:.73,tile:1.04,paving:1.14,floor:.69,slate:.89,plaster:.45})[kind]||1;
-    materials[kind]=new THREE.MeshStandardMaterial({
+    materials[kind]=new BuildingSurface({
       name:'Architecture · '+kind, vertexColors:true, map, normalMap:map?mapFor(kind+'-normal'):null,
       normalScale:new THREE.Vector2(strength,strength),roughnessMap:arm,aoMap:arm,aoMapIntensity:.7,
       roughness:kind==='gold'?.34:kind==='glow'?.24:kind==='floor'?.68:.94, metalness:kind==='gold'?.29:0,
       emissive:kind==='glow'?0xff8f31:0x000000, emissiveIntensity:.85,
       side:kind==='cloth'?THREE.DoubleSide:THREE.FrontSide,
     });
+    if(detail)materials[kind].detail(detail,scale,amount);
   }
-  // Additional microrelief is sampled at a shorter physical wavelength than
-  // the blockwork. Fade out the extra term before the texture starts aliasing.
-  function microrelief(shader){
-    shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_maps>',`
-      #ifdef USE_NORMALMAP_TANGENTSPACE
-        vec3 wallNormal=texture2D(normalMap,vNormalMapUv).xyz*2.-1.;
-        vec2 detailUv=vNormalMapUv*3.76+vec2(.42,.77);
-        float weight=1.-smoothstep(.006,.033,max(fwidth(detailUv.x),fwidth(detailUv.y)));
-        wallNormal.xy+=.19*weight*(texture2D(normalMap,detailUv).xy*2.-1.);
-        wallNormal.xy*=normalScale;
-        normal=normalize(tbn*wallNormal);
-      #else
-        #include <normal_fragment_maps>
-      #endif
+  // Tint the perimeter of the six frosted panes and keep the luminous
+  // centre small enough for the adjoining brass and iron to stay visible.
+  materials.glow.onBeforeCompile=s=>{
+    s.vertexShader='varying vec2 lanternUv;\n'+s.vertexShader.replace('#include <begin_vertex>',
+      '#include <begin_vertex>\n lanternUv=uv;');
+    s.fragmentShader='varying vec2 lanternUv;\n'+s.fragmentShader.replace('#include <emissivemap_fragment>',`
+      #include <emissivemap_fragment>
+      vec2 pane=vec2(fract(lanternUv.x/.3351)-.5,lanternUv.y/.61-.44);
+      float wick=exp(-dot(pane*pane,vec2(2.4,8.1)));
+      totalEmissiveRadiance*=mix(vec3(.47,.36,.23),vec3(1.,1.22,1.35),wick);
     `);
-  }
-  for(const k of ['stone','paving','plaster','wood'])materials[k].onBeforeCompile=microrelief;
+  };
   // The bevelled leadwork, warm interior pools and reflected sky are
   // evaluated per pane. Thin lines filter away on distant facades.
   pitch.pane=1;
@@ -171,7 +170,16 @@ export function buildArchitecture(scene,heightAt){
     if(key==='tile'&&(hex===slate||hex===slate2||hex===0x497571))key='slate';
     const bundle=data[key]??={position:[],normal:[],uv:[],color:[]};
     const points=[world(a),world(b),world(c),d&&world(d)];
-    const col=tint(hex), normal=rotate(norm(cross(sub(b,a),sub(c,a))));
+    const col=tint(hex),localNormal=norm(cross(sub(b,a),sub(c,a))),normal=rotate(localNormal);
+    if(!uv&&key==='wood'&&d)uv=boardUV(a,b,c,d);
+    if(!uv&&(key==='stone'||key==='paving'||key==='floor'||key==='plaster')){
+      // Align courses in building space. In particular a horizontal bridge
+      // beam must not turn the masonry 90 degrees at every new section.
+      const [nx,ny,nz]=localNormal.map(Math.abs);
+      const project=ny>Math.max(nx,nz)?p=>[p[0],-p[2]]:
+                    nx>nz?p=>[p[2],p[1]]:p=>[p[0],p[1]];
+      uv=[project(a),project(b),project(c),d&&project(d)];
+    }
     if(!uv){
       const u=hypot(...sub(b,a)),v=hypot(...sub(d||c,a));
       uv=(key==='wood'&&u>v)?[[0,0],[0,u],[v,d?u:u*.5],[v,0]]:[[0,0],[u,0],[d?u:u*.5,v],[0,v]];
@@ -215,7 +223,7 @@ export function buildArchitecture(scene,heightAt){
       const a=v(i,r,0),b=v(i+1,r,0),d=v(i,R,h),e=v(i+1,R,h);
       face(k,c,a,b,e,R?d:null,[[i*arc,0],[(i+1)*arc,0],[(i+.5)*arc+R*chord*.5,l],[(i+.5)*arc-R*chord*.5,l]],
         [baseShade,baseShade,topShade,topShade]);
-      if(R&&cap) face(k,c,[x,y+h,z],d,e);
+      if(R&&cap)face(k,c,[x,y+h,z],d,e,null,k==='wood'?[[x,-z],[d[0],-d[2]],[e[0],-e[2]]]:null);
     }
   }
   const stone=0xddd3bd, rim=0xffeed1, base=0x928a7d, iron=0x373740, dark=0x24232a,
@@ -796,10 +804,17 @@ export function buildArchitecture(scene,heightAt){
     nightLights.source(world([x,y+1.92,z]),4.4,9.4,7.4);
     round('solid',iron,x,y,z,.135,.09,1.46,8);
     round('stone',base,x,y,z,.27,.16,.29,8);
+    round('solid',iron,x,y+.265,z,.184,.16,.075,8);
+    round('solid',iron,x,y+1.355,z,.113,.194,.103,8);
+    round('solid',iron,x,y+.34,z,.148,.13,.057,8);
     for(const f of [.3,.44,1.19,1.32])round('gold',0xb88441,x,y+f,z,.157,.156,.057,10);
     round('gold',gold,x,y+1.43,z,.17,.41,.21,8);
     round('glow',glow,x,y+1.61,z,.33,.31,.61,6);
     round('solid',iron,x,y+2.18,z,.48,.08,.49,6);
+    round('solid',iron,x,y+2.15,z,.42,.49,.05,6,.61,1);
+    round('gold',0xb17c38,x,y+2.185,z,.48,.48,.021,6);
+    round('solid',iron,x,y+2.63,z,.11,.098,.062,8);
+    round('solid',iron,x,y+1.565,z,.362,.355,.055,6);
     round('gold',gold,x,y+2.61,z,.088,.014,.26,6);
     round('solid',iron,x,y+1.95,z,.345,.345,.039,6,.8,1,false);
     for(let i=0;i<6;i++)box('solid',iron,x+.31*sin(τ*i/6),y+1.59,z+.31*cos(τ*i/6),.062,.61,.062);
@@ -1052,7 +1067,7 @@ export function buildArchitecture(scene,heightAt){
     }
     afterDark.value=night;
     lampsUpdate(timeSeconds,night);
-    materials.glow.emissiveIntensity=THREE.MathUtils.lerp(.85,4.8+.087*sin(timeSeconds*9.13),night);
+    materials.glow.emissiveIntensity=THREE.MathUtils.lerp(.14,2.64+.052*sin(timeSeconds*9.13),night);
     smokeMaterial.opacity=THREE.MathUtils.lerp(.18,.039,night);
     wheel.rotation.z=timeSeconds*.247+.64;
     animateFlags(timeSeconds);

@@ -238,7 +238,81 @@ export function createUnderwood(scene,land,wood){
     }
     bed('Windswept junipers',scrub,168);
   }
-  return {update(camera){
+  // Tree-local scatter stays deterministic when the player doubles back.
+  // Each small patch is a single mesh created at walking distance.
+  const local=new Map(),litter=foliage(12.2,17.3);
+  const yAt=land.fineHeight||land.heightAt;
+  function duff(tree){
+    const {x,z,h,type}=tree,pine=type==='pine',r=h*.022;
+    seed=(Math.abs(x*211.41+z*731.793+tree.seed*12569)*65536)>>>0;
+    const root=[x,yAt(x,z),z],start=tau*rand();
+    const anchor=(a,d,y=0)=>{
+      const [u,,v]=move(root,a,d,0);
+      return [u,yAt(u,v)+y,v];
+    };
+    // Fallen needles and broad leaves in sheltered drifts near the trunk.
+    for(let j=0;j<(pine?387:152);j++){
+      const a=start+j*golden,d=r+.075+Math.pow(rand(),1.35)*(1.41+.58*sin(a*3+start));
+      const p=anchor(a,d,.006+.009*rand()),b=a+rand()*4.6;
+      if(j%63===0){
+        if(pine&&j%2)cone(at(p,0,.024,0),b);
+        else{
+          const q=anchor(a+.21,d+.12,.009);
+          twig(p,q,.009,0x714f34);
+          twig(mix(p,q,.63),move(q,a,.064,.027),.005,0x614124);
+        }
+      }else if(pine){
+        const c=pick([0xa26c32,0x765732,0x936b38,0x956639]);
+        indices.push(point(p,c,.54),point(move(p,b+.14,.026,.004),c,.92),point(move(p,b,.074+rand()*.058,.003),c));
+      }else leaf(p,b,.057+.074*rand(),.031+.014*rand(),.009+.027*rand(),pick([0x694318,0xa27339,0x936422,0x865835,0x714618]),fallen);
+    }
+    if(rand()<.44){
+      const a=rand()*tau,d=r+.18+rand()*.65;
+      const c=pick([0xa96325,0x885334,0xc59451,0x9f5a2a,0x7b4331,0xc33c1b]);
+      for(let j=0;j<6;j++)mushroom(anchor(a+.47*rand(),d+.25*rand(),-.012),.078+rand()*.111,c);
+    }
+    if(!pine&&rand()<.42){
+      const length=Math.min(h*.13,1.65);
+      ivy(t=>move(root,start+t*3.2+sin(8*t)*.27,r*(1.1-.4*t),length*t-.032),Math.ceil(14*length),.74);
+    }
+    for(let j=0;j<18;j++){
+      const a=start+j*.105,d=r+.062+rand()*.32,p=anchor(a,d);
+      const c=pick([0x6b762d,0x546324,0x506329,0x445727]);
+      bead(p,.032+rand()*.053,.028,c,7);
+      for(let k=0;k<8;k++)leaf(move(p,k*golden,rand()*.053,.018),k*golden,.022,.009,.014+rand()*.029,c,mossTip);
+    }
+    bed('Forest duff • needles, litter, moss and fungi',litter,18);
+    return batches.pop().m;
+  }
+  const cells=new Map(),cell=(x,z)=>x*4096+z;
+  for(const t of land.trees){
+    if(t.h<5||t.y<.94||t.y>152||land.trailAt(t.x,t.z)>.12)continue;
+    const key=cell(Math.floor(t.x/18),Math.floor(t.z/18));
+    if(!cells.has(key))cells.set(key,[]);
+    cells.get(key).push(t);
+  }
+  function updateDuff(eye,cinematic){
+    const distance=t=>(t.x-eye.x)**2+(t.y-eye.y)**2+(t.z-eye.z)**2;
+    for(const [t,m] of local){
+      const d=distance(t);
+      if(!cinematic||d>28**2){
+        m.removeFromParent();m.geometry.dispose();local.delete(t);
+      }else m.visible=d<21**2;
+    }
+    if(!cinematic)return;
+    let closest=null,best=18**2;
+    const x=Math.floor(eye.x/18),z=Math.floor(eye.z/18);
+    for(let i=x-1;i<=x+1;i++)for(let j=z-1;j<=z+1;j++){
+      const list=cells.get(cell(i,j));if(!list)continue;
+      for(const t of list){
+        const d=distance(t);
+        if(d<best&&!local.has(t)){best=d;closest=t;}
+      }
+    }
+    if(closest)local.set(closest,duff(closest));
+  }
+  return {update(camera,cinematic){
+    updateDuff(camera.position,cinematic);
     const scale=foliageUniforms.elderReach.value;
     for(const {m,reach} of batches){
       const {center,radius}=m.geometry.boundingSphere;

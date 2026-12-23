@@ -120,6 +120,7 @@ const surface=`
 
 function stoneMaterial(maps) {
   const mat=new T.MeshStandardMaterial({roughness:.89});
+  mat.userData.rockMaps=maps;
   mat.onBeforeCompile=s=>{
     Object.assign(s.uniforms,{
       rockDiffuse:{value:maps[2]},rockNormal:{value:maps[3]},

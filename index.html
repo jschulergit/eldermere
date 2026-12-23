@@ -9,6 +9,7 @@
 <script type="importmap">{"imports":{"three":"./lib/three.module.min.js"}}</script>
 </head>
 <body>
+<aside id="performance" hidden aria-label="Frame timings"><strong id="perfTitle"></strong><small id="perfMode"></small><dl id="passTimes"></dl></aside>
 <svg xmlns="http://www.w3.org/2000/svg" class="sprite"><defs>
 <symbol viewBox="0 0 64 64" id="crest"><g fill="none" stroke="currentColor" stroke-width="1.65">
 <path d="M6 31a26 26 0 0 1 52 0M6.8 39a26 26 0 0 0 50.4 0M1 39l16-19 6.5 8L34 12l21 27M10 39l19-17m-7 17 12-27 2 13 7 7M41 24l5-6 16 21"/>
@@ -47,7 +48,7 @@
 <button class="orb" id="next" title="Next viewpoint" aria-label="Next viewpoint"><svg><use href="#arrow"/></svg></button></div>
 </div>
 <div class="tips"><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move</span><span><kbd>Space</kbd> Camera up</span><span><kbd>Esc</kbd> Reset view</span><span><svg viewBox="0 0 22 24"><rect x="4" y="1" rx="7" width="14" height="22"/><path d="M11 2v7m-7 0h14"/></svg> Drag to look</span></div>
-<div class="actions"><button id="tour" title="Start or pause guided flight (G)" aria-keyshortcuts="G"><svg><use href="#play"/></svg><span>Guided flight</span></button><button class="orb" data-panel="controls" title="Flight controls (?)" aria-label="Flight controls"><svg><use href="#keys"/></svg></button></div>
+<div class="actions"><button id="stagView" title="Deer Pond · Cinematic (C)" aria-label="Stag showcase at Deer Pond" aria-keyshortcuts="C" aria-pressed="false"><kbd>C</kbd><span>Stag<span class="longLabel"> showcase</span></span></button><button id="tour" title="Start or pause guided flight (G)" aria-keyshortcuts="G"><svg><use href="#play"/></svg><span>Guided flight</span></button><button class="orb" data-panel="controls" title="Flight controls (?)" aria-label="Flight controls"><svg><use href="#keys"/></svg></button></div>
 </footer>
 <div id="note"></div>
 <div id="pathKey" hidden><b>Trail grid</b> &nbsp; <i></i> Open &nbsp; <i></i> Blocked &nbsp; <i></i> Route &nbsp; <kbd>P</kbd></div>
@@ -77,13 +78,13 @@
 <div class="mapViews" id="animals" hidden>
 <div class="label">Follow an animal</div>
 <div id="animalViews"></div>
-<div id="herdViews"><button value="herd">Goat herd</button><button value="stags">Deer herd</button></div>
+<div id="herdViews"><button value="herd">Goat herd</button><button value="stags">Deer herd</button><button value="showcase">Deer Pond · Cinematic</button></div>
 <div class="label">Look for activity</div>
 <div id="encounters"><button value="waterhole">Drinking</button><button value="berries">Berries</button><button value="pursuit">Hunting</button></div>
 <label>Show trail grid &nbsp; P<input type="checkbox" id="paths"></label>
 <p id="localCount"></p>
 </div></div></section>
-<section id="options" hidden><h2>Scene settings</h2><p><span id="readout"></span><br><span id="depthMode"></span></p>
+<section id="options" hidden><h2>Scene settings</h2><p><span id="readout"></span><br><span id="depthMode"></span><span id="engine"></span></p>
 <label>Lighting<select id="sunlight"><option value="4">Sunrise</option><option value="6">Morning dew</option><option value="2">High noon</option><option value="0" selected>Afternoon</option><option value="1">Golden hour</option><option value="5">Sunset</option><option value="3">Night</option><option value="custom" disabled>Custom</option></select></label>
 <div class="daydial">
 <label for="timeOfDay">Time of day <span id="timeReadout">15:00</span></label>
@@ -91,7 +92,10 @@
 <div class="hours" aria-hidden="true"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>
 </div>
 <label>Auto day / night · 10 min<input type="checkbox" id="autoTime"></label>
-<label>Graphics<select id="quality"><option value="auto" selected>Auto</option><option value="2">Ultra</option><option value="1">High</option><option value="0">Performance</option></select></label>
+<label>Graphics<select id="quality"><option value="auto" selected>Auto</option><option value="3">Cinematic</option><option value="2">Ultra</option><option value="1">High</option><option value="0">Performance</option></select></label>
+<label>Renderer · reloads<select id="rendererMode"><option value="auto">Automatic</option><option value="webgpu">WebGPU</option><option value="webgl">WebGL 2</option></select></label>
+<label>Terrain cache<select id="vtBudget"><option value="16">16 MiB</option><option value="32">32 MiB</option><option value="48" selected>48 MiB</option><option value="64">64 MiB</option><option value="96">96 MiB</option><option value="128">128 MiB</option></select></label>
+<label>Pass timings &nbsp; F8<input type="checkbox" id="timings"></label>
 <label>Field of view <output id="fovValue">58°</output><input type="range" id="fov" min="30" max="90" value="58"></label>
 <label>Flight speed <output id="speedValue">24 m/s</output><input type="range" id="speed" min="3" max="90" value="24"></label>
 <label>Animate wildlife, wind, water and people<input type="checkbox" id="animate" checked></label>
@@ -99,6 +103,7 @@
 <button class="textbtn" id="reset">Restore defaults</button></section>
 <section id="controls" hidden><h2>Flight controls</h2><p>Explore freely. The camera stays above the land and sea.</p>
 <label>Look around<span>Drag or arrow keys</span></label>
+<label>Deer Pond · Cinematic<span>C</span></label>
 <label>Fly and strafe<span>W A S D</span></label>
 <label>Move toward top of view<span>Space</span></label>
 <label>Descend / ascend vertically<span>Q / E</span></label>
@@ -114,6 +119,7 @@
 <label>Night / previous daylight<span>N</span></label>
 <label>Auto day / night · 10 min<span>T</span></label>
 <label>Hide interface<span>H</span></label>
+<label>Pass timings<span>F8</span></label>
 <label>Fullscreen<span>F</span></label>
 </section>
 </dialog>

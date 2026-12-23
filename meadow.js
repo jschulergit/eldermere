@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { addHerbs } from './botany.js'
 import { foliageUniforms,windGLSL,lightGLSL } from './foliage.js'
+import {traceUniforms,traceGLSL} from './swardTracks.js'
 
 // The three layers of grass coexist. As the camera approaches, finer blades
 // grow in between the existing tufts without replacing their silhouettes.
@@ -173,9 +174,9 @@ function bracken() {
 function foliageMaterial() {
   const m = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })
   m.onBeforeCompile = shader => {
-    Object.assign(shader.uniforms, foliageUniforms)
+    Object.assign(shader.uniforms, foliageUniforms,traceUniforms)
     const varyings='varying vec3 vFescueRest; varying vec2 vFescueLight;\n'
-    shader.vertexShader = windGLSL + 'uniform vec4 animalEye;\n' + varyings + shader.vertexShader.replace('#include <common>', `
+    shader.vertexShader = windGLSL + traceGLSL + 'uniform vec4 animalEye;\n' + varyings + shader.vertexShader.replace('#include <common>', `
       #include <common>
       attribute vec4 rootSize;
       attribute vec4 rotationColor;
@@ -209,6 +210,14 @@ function foliageMaterial() {
       }
       vColor.xyz *= rotationColor.w;
     `).replace('#include <begin_vertex>', `
+      if(trackFrame.w>.0){
+        // In the showcase meadow the seed bank is supplied by the longer
+        // sward. Preserve authored wildflowers and woodland beds elsewhere.
+        open*=smoothstep(44.,76.,length(rootSize.xz-vec2(-200.,810.)));
+        vec4 contact=readTracks(rootSize.xz);
+        sprig.y*=1.-max(.83*contact.z,.91*contact.w);
+        sprig.xz+=contact.xy*.32*tip;
+      }
       // Bend foreground blades along the animal camera's short sightline.
       if(animalEye.w>.0){
         vec2 view=animalEye.xz-elderEye.xz;
@@ -330,12 +339,13 @@ export function createMeadow(scene, surfaceAt, ecology) {
   const nearby = [], bounds = new THREE.Sphere()
   const lastPos = new THREE.Vector3(Infinity,Infinity,Infinity)
   const lastRot = new THREE.Quaternion()
-  let lastZoom, lastReach
-  function update(camera, reach) {
+  let lastZoom, lastReach,lastQuality
+  function update(camera, reach, quality) {
     const pos = camera.position
-    if (reach===lastReach && lastPos.distanceToSquared(pos) < .025 &&
+    if (quality===lastQuality && reach===lastReach && lastPos.distanceToSquared(pos) < .025 &&
       Math.abs(lastRot.dot(camera.quaternion)) > .999993 && lastZoom === camera.projectionMatrix.elements[0]) return
     lastPos.copy(pos)
+    lastQuality=quality
     lastReach=reach
     lastRot.copy(camera.quaternion)
     lastZoom = camera.projectionMatrix.elements[0]
@@ -366,6 +376,10 @@ export function createMeadow(scene, surfaceAt, ecology) {
       if (c.minDistance < horizon) nearby.push(c)
     }
     for (const layer of layers) {
+      if (quality===3 && (layer.id<3||Math.hypot(pos.x+200,pos.z-810)+layer.radius*reach<44)) {
+        layer.mesh.visible=false
+        continue
+      }
       const { data, id, mesh } = layer, radius=layer.radius*reach, max = radius*radius
       let j = 0
       for (const c of nearby) {
