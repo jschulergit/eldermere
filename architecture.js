@@ -148,7 +148,10 @@ export function buildArchitecture(scene,heightAt){
   function flush(name,decorate){
     for(const [key,attr] of Object.entries(data)){
       const geom=new THREE.BufferGeometry();
+      // Three selects 16- or 32-bit indices from the largest vertex ID.
+      geom.setIndex(attr.indices);
       for(const [attrKey,array] of Object.entries(attr)){
+        if(attrKey==='indices')continue;
         geom.setAttribute(attrKey,new THREE.Float32BufferAttribute(array,attrKey==='uv'?2:attrKey==='heat'?1:3));
       }
       const mesh=new THREE.Mesh(geom,decorate?decorate(materials[key],key):materials[key]);
@@ -170,7 +173,7 @@ export function buildArchitecture(scene,heightAt){
   }
   function face(key,hex,a,b,c,d,uv,shades){
     if(key==='tile'&&(hex===slate||hex===slate2||hex===0x497571))key='slate';
-    const bundle=data[key]??={position:[],normal:[],uv:[],color:[]};
+    const bundle=data[key]??={position:[],normal:[],uv:[],color:[],indices:[]};
     const points=[world(a),world(b),world(c),d&&world(d)];
     const col=tint(hex),localNormal=norm(cross(sub(b,a),sub(c,a))),normal=rotate(localNormal);
     if(!uv&&key==='wood'&&d)uv=boardUV(a,b,c,d);
@@ -187,7 +190,12 @@ export function buildArchitecture(scene,heightAt){
       uv=(key==='wood'&&u>v)?[[0,0],[0,u],[v,d?u:u*.5],[v,0]]:[[0,0],[u,0],[d?u:u*.5,v],[0,v]];
     }
     const scale=pitch[key];
-    for(const k of d?[0,1,2,0,2,3]:[0,1,2]){
+    // Share only the diagonal within this face. Adjacent faces have their
+    // own normals, UVs, tint and (on a window) pane heat.
+    const first=bundle.position.length/3;
+    bundle.indices.push(first,first+1,first+2);
+    if(d)bundle.indices.push(first,first+2,first+3);
+    for(let k=0;k<(d?4:3);k++){
       bundle.position.push(...points[k]); bundle.normal.push(...normal);
       if(key==='pane')(bundle.heat??=[]).push(paneHeat);
       bundle.uv.push(uv[k][0]/scale,uv[k][1]/scale);
@@ -286,10 +294,13 @@ export function buildArchitecture(scene,heightAt){
     m.castShadow=true; m.receiveShadow=true;
     m.name='Gilded standard';
     parent.add(m);
-    flags.push({verts,g,pos,length,vertical,phase:rnd()*τ});
+    flags.push({verts,g,pos,length,vertical,phase:rnd()*τ,parent,lastTime:null});
   }
   function animateFlags(t){
-    for(const {verts,g,pos,length:L,vertical,phase} of flags){
+    for(const flag of flags){
+      if(!flag.parent.visible||flag.lastTime===t)continue;
+      flag.lastTime=t;
+      const {verts,g,pos,length:L,vertical,phase}=flag;
       for(let j=0;j<verts.length;j+=3){
         const u=verts[j],v=verts[j+1],a=u*7+phase-t*3.4;
         const wave=(.075*sin(a-v*.7)+.018*cos(2.6*a+v*2))*u*L;
@@ -1043,6 +1054,8 @@ export function buildArchitecture(scene,heightAt){
   };
   const smoke=new THREE.Points(smokeGeo,smokeMaterial);
   smoke.name='Hearth smoke';
+  // Draw after depth-writing transparent pond surfaces in WebGL.
+  smoke.renderOrder=6;
   scene.add(smoke);
   function drift(t){
     for(let i=0;i<points;i++){

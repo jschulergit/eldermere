@@ -65,6 +65,10 @@ The shipped set has 74 original maps and 813 mip levels. Values below sum the ac
 
 The GPU memory savings come with a storage tradeoff. The 74 compressed derivatives total 126.29 MiB on disk, compared with 62.00 MiB for their original JPEG and WebP files. KTX2 includes mipmaps, and the high-detail maps use UASTC. The original images remain available for fallback and future ports.
 
+## Optional shadow benchmark
+
+With the local server running and Playwright Core installed as described in the [renderer guide](../Renderer.md#repeatable-checks), run `node tools/profile-shadows.mjs` in the project root. The default view is Deer Pond. This test requires WebGPU timestamps. It compares the production shader with a depth-only alternative, checks all three depth images and times terrain, grass, opaque and masked casters separately. Extra pass boundaries affect the absolute timings. Shader overrides apply only to the test page.
+
 ## Credits
 
 The unmodified [Basis Universal](https://github.com/BinomialLLC/basis_universal) JavaScript and WebAssembly transcoder files came from [Three.js r180](https://github.com/mrdoob/three.js/tree/r180/examples/jsm/libs/basis). They are distributed as `transcoder.txt` and `transcoder.wasm` with the [Apache 2.0 license](../assets-ktx/basis/LICENSE.txt). See the [viewer guide](../Guide.md#references-and-credits) for asset provenance.

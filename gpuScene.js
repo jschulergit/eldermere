@@ -68,10 +68,37 @@ fn filterInstances(@builtin(global_invocation_id) gid:vec3u){
   let tan=vec2f(g.clip.z*g.size.y/g.size.x,g.clip.z);
   let pad=r*sqrt(1.+tan*tan);
   let inMain=p.w>=-r&&p.w<=g.clip.y+r&&all(abs(p.xy)<=p.w+pad);
-  let mirror=g.vp*vec4f(center.x,2.*g.moon.w-center.y,center.z,1.);
-  let reflected=g.moon.w>=0.&&center.y+r>=g.moon.w&&mirror.w>=-r&&all(abs(mirror.xy)*.90<=mirror.w+pad);
-  if(!reflected&&(!inMain||(r<95.&&occluded(center,r)))){return;}
-  visibleIds[offset+atomicAdd(&draws[group].n,1u)]=i;
+  let mirror=g.vp*vec4f(center.x,-center.y,center.z,1.);
+  let reflected=g.moon.w>=0.&&center.y+r>=-.012&&mirror.w>=-r&&all(abs(mirror.xy)*.90<=mirror.w+pad);
+  // The union used to keep some edge cards alive for the opposite view.
+  // A wide billboard corner can extend beyond the nominal tree radius.
+  let guard=select(r,1.22*r,a.info.x==2.);
+  let margin=guard*sqrt(1.+tan*tan);
+  var pool=false;
+  var poolEdge=false;
+  // Both elevated projections can reuse this compact list. Keep each
+  // instance at most once even if both catchments can see it.
+  for(var j=0;j<2;j++){
+    let level=g.ponds[j];
+    if(level<=0.){continue;}
+    let q=mirror+g.vp[1]*(2.*level);
+    pool=pool||(center.y+r>=level-.012&&q.w>=-r&&all(abs(q.xy)*.90<=q.w+pad));
+    poolEdge=poolEdge||(inMain&&center.y+guard>=level-.012&&q.w>=-guard&&all(abs(q.xy)*.90<=q.w+margin));
+  }
+  let mainEdge=(reflected||pool)&&p.w>=-guard&&p.w<=g.clip.y+guard&&all(abs(p.xy)<=p.w+margin);
+  let mirrorEdge=inMain&&g.moon.w>=0.&&center.y+guard>=-.012&&mirror.w>=-guard&&all(abs(mirror.xy)*.90<=mirror.w+margin);
+  // Reserve independent counts in the same bindings. Keep the old conservative
+  // Hi-Z exemption for candidates shared by the two projections.
+  let visible=mainEdge||(inMain&&(r>=95.||!occluded(center,r)));
+  if(visible){
+    visibleIds[offset+atomicAdd(&draws[group].n,1u)]=i;
+  }
+  if(reflected||(visible&&mirrorEdge)){
+    visibleIds[population.y+offset+atomicAdd(&draws[population.z+group].n,1u)]=i;
+  }
+  if(pool||(visible&&poolEdge)){
+    visibleIds[2u*population.y+offset+atomicAdd(&draws[2u*population.z+group].n,1u)]=i;
+  }
 }
 `;
 const materialWGSL=code+structs+forestLOD+`
@@ -632,12 +659,33 @@ const vertexBuffers=[
   {arrayStride:4,stepMode:'instance',attributes:[{shaderLocation:4,offset:0,format:'uint32'}]},
   {arrayStride:16,attributes:[{shaderLocation:5,offset:0,format:'uint16x4'},{shaderLocation:6,offset:8,format:'unorm16x4'}]}
 ];
+// Joint IDs are local to one rig. Keep the wide layout for larger skeletons.
+// Packed skins always have opaque vertex tint. The vertex fetch supplies the
+// missing fourth component as 1, with all RGB and weight precision unchanged.
+const packedSkin=[
+  {arrayStride:52,attributes:[...vertexBuffers[0].attributes.slice(0,3),{shaderLocation:3,offset:40,format:'float32x3'}]},
+  vertexBuffers[1],
+  {arrayStride:12,attributes:[{shaderLocation:5,offset:0,format:'uint8x4'},{shaderLocation:6,offset:4,format:'unorm16x4'}]}
+];
 const U=()=>GPUBufferUsage;
-function uploadGeometry(d,g,o){
+function uploadGeometry(d,g,o,indexPool,reuse){
   const a=g.attributes,n=a.position.count;
-  const buffer=d.createBuffer({label:o.name||'Static mesh',size:n*56,mappedAtCreation:true,usage:U().VERTEX|U().COPY_DST});
-  const data=new Float32Array(buffer.getMappedRange());
+  const packed=!!a.skinIndex&&o.skeleton.bones.length<=256;
+  const stride=packed?13:14;
+  const buffer=reuse?.buffer||d.createBuffer({label:o.name||'Static mesh',size:n*stride*4,mappedAtCreation:true,usage:U().VERTEX|U().COPY_DST});
+  const data=reuse?(reuse.stage??=new Float32Array(n*stride)):new Float32Array(buffer.getMappedRange());
   const P=a.position,N=a.normal,C=a.color,A=a.pelage,uv=A||a.uv||a.arbUv;
+  let first=0,end=n;
+  // A route ribbon publishes the portion of its fixed capacity written this
+  // frame. Indexed or normal-bearing meshes keep their full vertex domain.
+  if(reuse&&!g.index&&!N&&P.updateRanges?.length){
+    first=n;end=0;
+    for(const range of P.updateRanges){
+      first=Math.min(first,Math.floor(range.start/P.itemSize));
+      end=Math.max(end,Math.ceil((range.start+range.count)/P.itemSize));
+    }
+    end=Math.min(n,end);
+  }
   const extra=a.wingJoints||a.flex||a.plantFlex||a.heat||a.lanternGlass||a.gaitWeight;
   const deer=A&&o.name==='deer';
   const radii=deer?[.0205,.019,.028]:o.userData.orbitRadii;
@@ -652,7 +700,7 @@ function uploadGeometry(d,g,o){
     if(deer)center.x*=.94;
     return center;
   }):null;
-  for(let j=0,r=0;j<n;j++,r+=14){
+  for(let j=first,r=first*stride;j<end;j++,r+=stride){
     data[r]=P.getX(j);data[r+1]=P.getY(j);data[r+2]=P.getZ(j);
     data[r+3]=A?A.getZ(j):extra?extra.getX(j):0;
     data[r+4]=N?.getX(j)||0;data[r+5]=N?N.getY(j):1;data[r+6]=N?.getZ(j)||0;
@@ -678,7 +726,8 @@ function uploadGeometry(d,g,o){
       // all the way to the polished tip.
       data[r+8]=.034*(N.getZ(j)+.44*N.getX(j))+.008*P.getX(j);
     }
-    data[r+10]=C?C.getX(j):1;data[r+11]=C?C.getY(j):1;data[r+12]=C?C.getZ(j):1;data[r+13]=1;
+    data[r+10]=C?C.getX(j):1;data[r+11]=C?C.getY(j):1;data[r+12]=C?C.getZ(j):1;
+    if(!packed)data[r+13]=1;
     if(a.herdMotion){
       // These untextured silhouettes use the UV channels for sagittal
       // pose deltas. Encode the flank flag above the tint's [0,1] range.
@@ -686,21 +735,35 @@ function uploadGeometry(d,g,o){
       data[r+13]=a.gaitWeight.getZ(j)+2*a.gaitWeight.getW(j);
     }
   }
+  if(reuse){
+    if(end>first)d.queue.writeBuffer(buffer,first*stride*4,data,first*stride,(end-first)*stride);
+    reuse.version=P.version;reuse.normalVersion=N?.version;
+    return reuse;
+  }
   buffer.unmap();
   const indices=g.index?.array||Uint32Array.from({length:n},(_,i)=>i);
-  const ib=gpuBuffer(d,indices,U().INDEX,'Triangle indices');
+  // The coat cache interns only byte-identical, immutable index arrays.
+  // Distinct BufferAttribute wrappers keep independent Three.js disposal.
+  const key=A&&g.index?.version===0?indices:null;
+  let topology=key&&indexPool.get(key);
+  if(!topology){
+    topology={key,ib:gpuBuffer(d,indices,U().INDEX,'Triangle indices'),refs:0};
+    if(key)indexPool.set(key,topology);
+  }
+  topology.refs++;
   let skin=null;
   if(a.skinIndex){
-    const raw=new Uint16Array(n*8);
+    const step=packed?6:8;
+    const raw=new Uint16Array(n*step),ids=packed?new Uint8Array(raw.buffer):raw;
     for(let j=0;j<n;j++)for(let k=0;k<4;k++){
-      raw[8*j+k]=a.skinIndex.array[j*4+k];
-      raw[8*j+4+k]=Math.round(a.skinWeight.getComponent(j,k)*65535);
+      ids[(packed?12:8)*j+k]=a.skinIndex.array[j*4+k];
+      raw[step*j+step-4+k]=Math.round(a.skinWeight.getComponent(j,k)*65535);
     }
     if(A){
       // Keep the fourth homogeneous component exactly one. Independent
       // unorm rounding can otherwise shift a root by a centimetre this
       // far from the world origin, even with a stationary skeleton.
-      for(let p=4;p<raw.length;p+=8){
+      for(let p=step-4;p<raw.length;p+=step){
         let major=p;
         for(let k=1;k<4;k++)if(raw[p+k]>raw[major])major=p+k;
         raw[major]+=65535-raw[p]-raw[p+1]-raw[p+2]-raw[p+3];
@@ -708,9 +771,11 @@ function uploadGeometry(d,g,o){
     }
     skin=gpuBuffer(d,raw,U().VERTEX,'Joints and weights');
   }
-  return {buffer,ib,skin,count:indices.length,format:indices.BYTES_PER_ELEMENT===2?'uint16':'uint32',version:P.version};
+  return {buffer,topology,skin,packed,count:indices.length,format:indices.BYTES_PER_ELEMENT===2?'uint16':'uint32',
+    bytes:buffer.size+(skin?.size||0),vertices:n,position:P,normal:N,index:g.index,
+    version:P.version,normalVersion:N?.version,indexVersion:g.index?.version};
 }
-const CAPACITY=98304,DRAWS=4096,BONES=32768;
+const CAPACITY=98304,DRAWS=4096,BONES=32768,IDLE_BYTES=64*1048576;
 const V=new T.Vector3(),S=new T.Sphere(),I=new T.Matrix4(),M=new T.Matrix4(),J=new T.Matrix4();
 function materialType(o){
   const a=o.geometry.attributes;
@@ -735,8 +800,10 @@ export function sceneMeshes(device,globals,images,scene){
   const alloc=(label,size,usage)=>device.createBuffer({label,size,usage:usage|U().STORAGE|U().COPY_DST});
   const instances=alloc('Instance transforms',CAPACITY*192,0);
   const bones=alloc('Skinned pose history',BONES*128,0);
-  const idbuf=[1,3].map(n=>alloc('Compacted rendering order',n*CAPACITY*4,U().VERTEX));
-  const commands=[1,3].map(n=>alloc('Indexed indirect draws',n*DRAWS*24,U().INDIRECT));
+  // Main, river and pond lists share one allocation. The other allocation
+  // holds the three sun cascades.
+  const idbuf=[3,3].map(n=>alloc('Compacted rendering order',n*CAPACITY*4,U().VERTEX));
+  const commands=[3,3].map(n=>alloc('Indexed indirect draws',n*DRAWS*24,U().INDIRECT));
   const count=device.createBuffer({size:16,usage:U().UNIFORM|U().COPY_DST});
   const choose=device.createBindGroupLayout({entries:Array.from({length:6},(_,i)=>({binding:i,visibility:COMPUTE,buffer:{type:i===0?'read-only-storage':i===5?'uniform':'storage'}}))});
   const draw=device.createBindGroupLayout({entries:[0,1].map(i=>({binding:i,visibility:VERTEX,buffer:{type:'read-only-storage'}}))});
@@ -750,16 +817,19 @@ export function sceneMeshes(device,globals,images,scene){
   const data=bind(device,draw,[instances,bones].map(box));
   const module=device.createShaderModule({label:'Static, instanced and skinned geometry',code:materialWGSL});
   const layout=device.createPipelineLayout({bindGroupLayouts:[globals,draw,material]});
-  const pipelines=[0,1,2].map(shadow=>[false,true].map(skinned=>device.createRenderPipeline({
+  const pipeline=(shadow,skinned,packed)=>device.createRenderPipeline({
     label:['Surface ','Masked depth ','Opaque depth '][shadow]+(skinned?'deform':'static'),layout,
-    vertex:{module,constants:{sunPass:shadow!==0},entryPoint:skinned?'skinVS':'staticVS',buffers:vertexBuffers.slice(0,skinned?3:2)},
+    vertex:{module,constants:{sunPass:shadow!==0},entryPoint:skinned?'skinVS':'staticVS',buffers:packed?packedSkin:vertexBuffers.slice(0,skinned?3:2)},
     fragment:shadow===2?undefined:{module,entryPoint:shadow?'shadowFS':'colourFS',targets:shadow?[]:colourTargets},
     depthStencil:shadow?{...depthState,depthBias:-2,depthBiasSlopeScale:-1.5}:depthState
-  })));
+  });
+  const pipelines=[0,1,2].map(shadow=>[pipeline(shadow,false,false),pipeline(shadow,true,true)]);
+  const indexPool=new WeakMap();
   const materials=new WeakMap(),prior=new WeakMap(),cache=new Map(),frustum=new T.Frustum(),vp=new T.Matrix4();
   const actors=new Float32Array(CAPACITY*48),palette=new Float32Array(BONES*32);
   const indirect=new Uint32Array(DRAWS*6),calls=[];
-  const stats={};
+  const stats={meshUploads:0,meshEvictions:0};
+  const horizon=scene.children.find(o=>o.geometry?.attributes.treeInfo);
   const buildingSampler=device.createSampler({addressModeU:'repeat',addressModeV:'repeat',
     magFilter:'linear',minFilter:'linear',mipmapFilter:'linear',maxAnisotropy:8});
   function getMaterial(m){
@@ -787,8 +857,15 @@ export function sceneMeshes(device,globals,images,scene){
   let tick=0,used=0,joints=0;
   function drop(g){
     const b=cache.get(g);if(!b)return;
-    b.buffer.destroy();b.ib.destroy();b.skin?.destroy();cache.delete(g);
+    const {topology}=b;
+    let bytes=b.bytes;
+    if(!--topology.refs){
+      bytes+=topology.ib.size;topology.ib.destroy();
+      if(topology.key)indexPool.delete(topology.key);
+    }
+    b.buffer.destroy();b.skin?.destroy();cache.delete(g);
     g.removeEventListener('dispose',dispose);
+    return bytes;
   }
   function dispose(e){drop(e.target);}
   // A hidden caster can matter only if its shadow ray reaches the
@@ -805,10 +882,16 @@ export function sceneMeshes(device,globals,images,scene){
     }
     return true;
   }
-  function update({camera,light,plane,sunVolume}){
+  function update({camera,light,plane,sunVolume,mirrorVolume,pondViews}){
     scene.updateMatrixWorld(true);camera.updateMatrixWorld();
     frustum.setFromProjectionMatrix(vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse),camera.coordinateSystem,true);
     calls.length=used=joints=0;tick++;
+    // The static horizon owns draw ID zero and a contiguous prefix even as
+    // streaming rearranges other batches. Do not change traversal/draw order.
+    const resident=horizon?.visible&&horizon.parent===scene&&horizon.material.visible&&
+      horizon.geometry.drawRange.count>0?horizon.count:0;
+    let slots=resident?1:0,firstWrite=resident;
+    used=resident;
     scene.traverseVisible(o=>{
       if(!o.isMesh||!o.geometry?.attributes.position||!o.material||o.material.visible===false)return;
       const g=o.geometry,a=g.attributes,m=Array.isArray(o.material)?o.material[0]:o.material;
@@ -824,17 +907,24 @@ export function sceneMeshes(device,globals,images,scene){
         // metres away. The GPU trims those batches per shadow footprint.
         if(!frustum.intersectsSphere(S)&&S.distanceToPoint(camera.position)>65&&
             !(o.castShadow&&sunVolume.intersectsSphere(S)&&canShade(S,light.key))){
-          if(plane<0||S.center.y+S.radius<plane)return;
-          S.center.y=plane*2-S.center.y;
-          if(!frustum.intersectsSphere(S))return;
+          const high=S.center.y+S.radius+.012;
+          if(plane<0||high<0||(!mirrorVolume.intersectsSphere(S)&&
+              !pondViews.some(v=>v.pond&&high>=v.pond.level&&v.volume.intersectsSphere(S))))return;
         }
       }
-      const slot=calls.length;
-      if(used+n>CAPACITY||slot>=DRAWS)throw Error('Scene instance budget exceeded at '+o.name);
+      const fixed=o===horizon&&resident>0;
+      const slot=fixed?0:slots++,start=fixed?0:used;
+      if(start+n>CAPACITY||slot>=DRAWS)throw Error('Scene instance budget exceeded at '+o.name);
+      if(!fixed)used+=n;
       let geo=cache.get(g);
-      if(geo&&geo.version!==a.position.version){drop(g);geo=null;}
-      if(!geo){geo=uploadGeometry(device,g,o);cache.set(g,geo);g.addEventListener('dispose',dispose);}
-      geo.tick=tick;
+      if(geo&&(geo.position!==a.position||geo.normal!==a.normal||geo.vertices!==a.position.count||
+        geo.index!==g.index||geo.indexVersion!==g.index?.version)){drop(g);geo=null;}
+      if(!geo){
+        geo=uploadGeometry(device,g,o,indexPool);cache.set(g,geo);g.addEventListener('dispose',dispose);stats.meshUploads++;
+      }else if(geo.version!==a.position.version||geo.normalVersion!==a.normal?.version){
+        uploadGeometry(device,g,o,indexPool,geo);
+      }
+      geo.tick=geo.topology.tick=tick;
       const first=g.drawRange.start,amount=Math.min(g.drawRange.count,geo.count-first);
       const actor=prior.get(o)||{matrix:o.matrixWorld.clone()};
       if(!prior.has(o))prior.set(o,actor);
@@ -854,12 +944,21 @@ export function sceneMeshes(device,globals,images,scene){
         }
       }
       const set=getMaterial(m),color=m.color;
-      indirect.set([amount,0,first,0,0,used],slot*6);
+      indirect.set([amount,0,first,0,0,start],slot*6);
       // Opaque walls and hulls can use hardware depth alone. Leaves,
       // cutouts and transitioning models still run the coverage shader.
       const opaque=!forest&&!m.alphaTest&&(!m.map||m.aoMap||m.userData.detailNormal||type===9);
-      calls.push({geo,set,offset:used*4,shadow:o.castShadow,opaque:!!opaque});
+      calls.push({geo,set,slot,offset:start*4,shadow:o.castShadow,opaque:!!opaque});
       const treeLevel=o.userData.arborLevel??0;
+      if(fixed){
+        const sources=[o.instanceMatrix,o.instanceMatrix.version,o.instanceColor,o.instanceColor?.version,
+          a.treeInfo,a.treeInfo.version,color?.r,color?.g,color?.b,m.opacity,treeLevel,o.castShadow];
+        if(actor.tick===tick-1&&actor.count===n&&actor.matrix.equals(o.matrixWorld)&&
+          actor.sources&&sources.every((v,k)=>v===actor.sources[k])){
+          actor.tick=tick;return;
+        }
+        actor.sources=sources;firstWrite=0;
+      }
       const motion=o.isInstancedMesh&&!forest&&!a.herdMotion&&n<2800;
       if(motion&&(!actor.array||actor.array.length<n*16))actor.array=new Float32Array(o.instanceMatrix.array.length);
       if(a.wingAngles)actor.flap??=new Float32Array(a.wingAngles.array.length);
@@ -867,7 +966,7 @@ export function sceneMeshes(device,globals,images,scene){
       for(let i=0;i<n;i++){
         if(o.isInstancedMesh){o.getMatrixAt(i,I);M.multiplyMatrices(o.matrixWorld,I);}
         else M.copy(o.matrixWorld);
-        const at=used++*48;
+        const at=(start+i)*48;
         M.toArray(actors,at);
         // Streaming reorders the compact herd batches. History follows
         // the animal's identity so a slot swap cannot produce a long streak.
@@ -913,34 +1012,52 @@ export function sceneMeshes(device,globals,images,scene){
       }
       actor.matrix.copy(o.matrixWorld);actor.tick=tick;actor.count=n;
     });
-    let bytes=0;
+    let bytes=0,idle=0;
     for(const [g,b] of cache){
-      if(tick-b.tick>180)drop(g);
-      else bytes+=b.buffer.size+b.ib.size+(b.skin?.size||0);
+      if(tick-b.tick>180){drop(g);stats.meshEvictions++;continue;}
+      bytes+=b.bytes;
+      if(b.tick!==tick)idle+=b.bytes;
+      const t=b.topology;
+      if(t.accounted!==tick){
+        t.accounted=tick;bytes+=t.ib.size;
+        if(t.tick!==tick)idle+=t.ib.size;
+      }
+    }
+    // Never constrain the active frame, including off-screen shadow casters.
+    if(idle>IDLE_BYTES){
+      const cold=[...cache].filter(([,b])=>b.tick!==tick).sort((a,b)=>a[1].tick-b[1].tick);
+      for(const [g,b] of cold){
+        const released=drop(g);stats.meshEvictions++;bytes-=released;idle-=released;
+        if(idle<=IDLE_BYTES)break;
+      }
     }
     device.queue.writeBuffer(count,0,new Uint32Array([used,CAPACITY,DRAWS,0]));
-    device.queue.writeBuffer(instances,0,actors,0,used*48);
+    if(used>firstWrite)device.queue.writeBuffer(instances,firstWrite*192,actors,firstWrite*48,(used-firstWrite)*48);
     if(joints)device.queue.writeBuffer(bones,0,palette,0,joints*32);
-    device.queue.writeBuffer(commands[0],0,indirect,0,calls.length*6);
-    for(let i=0;i<3;i++)device.queue.writeBuffer(commands[1],i*DRAWS*24,indirect,0,calls.length*6);
-    Object.assign(stats,{batches:calls.length,instances:used,joints,meshMB:bytes/1048576});
+    device.queue.writeBuffer(commands[0],0,indirect,0,slots*6);
+    if(plane>=0)device.queue.writeBuffer(commands[0],DRAWS*24,indirect,0,slots*6);
+    if(pondViews.some(v=>v.pond))device.queue.writeBuffer(commands[0],DRAWS*48,indirect,0,slots*6);
+    for(let i=0;i<3;i++)device.queue.writeBuffer(commands[1],i*DRAWS*24,indirect,0,slots*6);
+    Object.assign(stats,{batches:calls.length,instances:used,joints,meshMB:bytes/1048576,
+      idleMeshMB:idle/1048576,uploadedInstanceBytes:(used-firstWrite)*192});
   }
   function render(pass,shadow,layer=0){
     let last=null,texture=null;
     pass.setBindGroup(1,data);
     for(let i=0;i<calls.length;i++){
-      const {geo,set,offset,shadow:casts,opaque}=calls[i];
+      const {geo,set,slot,offset,shadow:casts,opaque}=calls[i];
       if(shadow&&!casts)continue;
-      const p=pipelines[shadow&&opaque?2:shadow][+!!geo.skin];
+      const mode=shadow&&opaque?2:shadow;
+      const p=pipelines[mode][geo.skin?(geo.packed?1:2):0]??=pipeline(mode,true,false);
       if(last!==p){pass.setPipeline(p);last=p;}
       if(set!==texture){pass.setBindGroup(2,set);texture=set;}
       pass.setVertexBuffer(0,geo.buffer);
       pass.setVertexBuffer(1,idbuf[shadow],offset+layer*CAPACITY*4);
       if(geo.skin)pass.setVertexBuffer(2,geo.skin);
-      pass.setIndexBuffer(geo.ib,geo.format);
-      pass.drawIndexedIndirect(commands[shadow],(layer*DRAWS+i)*24);
+      pass.setIndexBuffer(geo.topology.ib,geo.format);
+      pass.drawIndexedIndirect(commands[shadow],(layer*DRAWS+slot)*24);
     }
   }
   return {update,stats,compute(pass){pass.setPipeline(select);pass.setBindGroup(1,group);pass.dispatchWorkgroups(Math.ceil(used/64));},
-    shadow:(pass,layer)=>render(pass,1,layer),draw:pass=>render(pass,0)};
+    shadow:(pass,layer)=>render(pass,1,layer),draw:pass=>render(pass,0),reflect:(pass,layer=0)=>render(pass,0,1+layer)};
 }

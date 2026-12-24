@@ -75,15 +75,25 @@ export function merchantMap(visit,woodland,animalStops){
   const pins=[];
   const map=el('habitats'),ctx=map.getContext('2d'),scale=1200/2560;
   const watch=a=>visit(animalStops.find(s=>s[4]===a.species),a);
+  // Pointer and keyboard navigation both give the worker a head start.
+  function preview(button,choose){
+    button.addEventListener('pointerenter',choose);
+    button.addEventListener('focus',choose);
+  }
+  preview(el('stagView'),()=>woodland.prewarm('deer',woodland.selectEvent('showcase')));
   for(const spot of animalStops){
     const list=woodland.byType[spot[4]];
     const button=document.createElement('button');
     const dot=document.createElement('i'),count=document.createElement('small');
     dot.style.background=list[0].spec.color;count.textContent=list.length;
     button.append(dot,spot[0],count);button.onclick=()=>visit(spot);
+    preview(button,()=>woodland.prewarm(spot[4]));
     el('animalViews').append(button);
   }
-  for(const b of document.querySelectorAll('#encounters button,#herdViews button'))b.onclick=()=>watch(woodland.selectEvent(b.value));
+  for(const b of document.querySelectorAll('#encounters button,#herdViews button')){
+    preview(b,()=>woodland.prewarm(null,woodland.selectEvent(b.value)));
+    b.onclick=()=>watch(woodland.selectEvent(b.value));
+  }
   function drawAnimals(){
     ctx.clearRect(0,0,1200,1200);
     const life=woodland.life;
@@ -103,7 +113,7 @@ export function merchantMap(visit,woodland,animalStops){
       ctx.beginPath();ctx.arc(x,y,woodland.focus===a?10:5.1,0,Math.PI*2);ctx.fill();ctx.stroke();
     }
   }
-  map.onclick=e=>{
+  function animalAt(e){
     const r=map.getBoundingClientRect(),x=((e.clientX-r.left)/r.width-.5)*2560,z=((e.clientY-r.top)/r.height-.5)*2560;
     let best,distance=(13*2560/r.width)**2;
     for(const record of woodland.life.records){
@@ -111,6 +121,14 @@ export function merchantMap(visit,woodland,animalStops){
       const d=(a.x-x)**2+(a.z-z)**2;
       if(d<distance){best=a;distance=d;}
     }
+    return best;
+  }
+  map.onpointerdown=e=>{
+    const best=animalAt(e);
+    if(best)woodland.prewarm(best.species,best);
+  };
+  map.onclick=e=>{
+    const best=animalAt(e);
     if(best){e.stopPropagation();watch(best);}
   };
   let repaint;

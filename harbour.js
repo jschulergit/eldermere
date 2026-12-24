@@ -334,6 +334,7 @@ export function createHarbour(scene,heightAt,timber){
   }
   mesh(scene,oak,'Landing stage');
   const dockUpdate=dock.finish();
+  let pennantTime;
   function update(timeSeconds,night=0){
     dockUpdate(timeSeconds,night);
     canvas.emissiveIntensity=T.MathUtils.lerp(.48,.035,night);
@@ -348,6 +349,8 @@ export function createHarbour(scene,heightAt,timber){
       ripple.position.set(group.position.x,0,group.position.z);
       ripple.rotation.y=group.rotation.y;
     }
+    if(pennantTime===timeSeconds)return;
+    pennantTime=timeSeconds;
     for(const {clothFlag,base} of pennants){
       const attr=clothFlag.attributes.position;
       for(let i=0;i<attr.count;i++){

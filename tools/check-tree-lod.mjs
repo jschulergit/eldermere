@@ -17,7 +17,7 @@ async function test(type,[x,z,ax,az]){
   await p.route('**/main.js',async route=>{
     const r=await route.fetch();
     const src=(await r.text()).replace('await stage(86,','window.treeProbe={trees,land,camera,refresh};await stage(86,')
-      .replace('const trees=createForest(scene,land.trees);','const trees=createForest(scene,land.trees.filter(t=>Math.hypot(t.x-('+x+'),t.z-('+z+'))<0.1));');
+      .replace('const trees=createForest(scene,land.trees,!!gpu);','const trees=createForest(scene,land.trees.filter(t=>Math.hypot(t.x-('+x+'),t.z-('+z+'))<0.1),!!gpu);');
     await route.fulfill({response:r,body:src});
   });
   // Tag surviving fragments in the HDR alpha channel after the production
@@ -38,7 +38,8 @@ async function test(type,[x,z,ax,az]){
         return vec4f(select(0.,1.,tag==15.),select(0.,1.,tag==16.),select(0.,1.,tag==15.||tag==16.),1.);
       }\``;
     const src=(await r.text()).replace(',display,[',','+maskShader+',[')
-      .replace('film.inputs([targets[1+i].createView(),','film.inputs([colour,');
+      // Scene radiance occupies this frame's history slot until resolve.
+      .replace("draw('Temporal resolve'", "if(false)draw('Temporal resolve'");
     await route.fulfill({response:r,body:src});
   });
   await p.goto(new URL('?cinematic&strictGPU&renderer=webgpu',base).href,{waitUntil:'domcontentloaded'});

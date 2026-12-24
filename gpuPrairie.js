@@ -99,8 +99,7 @@ function gardenMesh(upload){
 
 function survey(land,ecology,texture){
   const n=2049,h=land.h,m=land.cover.image.data;
-  const ctx=land.biomes.image.getContext('2d');
-  const soil=ctx.getImageData(0,0,n,n).data;
+  const soil=land.biomePixels;
   const data=new Uint8Array(2*h.length);
   for(let j=0,i=0;j<h.length;j++,i+=4){
     data[2*j]=m[i];

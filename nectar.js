@@ -244,15 +244,29 @@ function visits(cell){
 
 export function pollinators(group){
   const batches=[0,1,2].map(k=>batch(group,k));
-  return (visible,hour)=>{
+  const routes=[];
+  let previous=null,lastQuality,day=false;
+  return (visible,hour,quality)=>{
     const sunlight=T.MathUtils.smoothstep(hour,6.1,7.3)*(1-T.MathUtils.smoothstep(hour,16.8,17.95));
-    for(const [k,{obj,params,summer}] of batches.entries()){
-      summer.value=sunlight;
+    for(const {summer} of batches)summer.value=sunlight;
+    if(previous===visible&&day===!!sunlight&&lastQuality===quality)return;
+    // A small turn often repeats the same ordered feeding patches. Route
+    // identity also detects rebuilt flowers in a retained cell.
+    let dirty=day!==!!sunlight||lastQuality!==quality,count=0;
+    if(sunlight)for(const cell of visible){
+      if(cell.dist>22)break;
+      if(!cell.data[7])continue;
+      const route=cell.visitors??=visits(cell);
+      if(routes[count]!==route)dirty=true;
+      routes[count++]=route;
+    }
+    previous=visible;lastQuality=quality;day=!!sunlight;
+    if(!dirty&&routes.length===count)return;
+    routes.length=count;
+    for(const [k,{obj,params}] of batches.entries()){
       let i=0;
-      if(sunlight)for(const cell of visible){
-        if(cell.dist>22)break;
-        if(!cell.data[7])continue;
-        const route=(cell.visitors??=visits(cell))[k];
+      for(const stops of routes){
+        const route=stops[k];
         if(i+route.length>params.array.length)break;
         params.array.set(route,i);i+=route.length;
       }

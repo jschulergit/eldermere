@@ -7,11 +7,11 @@ import {createTerrainCache} from './gpuTerrainPages.js';
 // The native renderer shares the authoritative field and physical relief
 // cache with navigation, hoof placement, tree roots and the other backend.
 // Repack unused channels to keep all survey data in three RGBA8 textures.
-function fields(device,land,maps,layout,own){
+function fields(device,land,maps,layout,own,images){
   const scans=land.relief,{landGrid,landGradient,landDetail,landFlow}=scans.uniforms;
   const slope=landGradient.value.image.data;
   const cover=land.cover.image.data;
-  const b=land.biomes.image.getContext('2d').getImageData(0,0,2049,2049).data;
+  const b=land.biomePixels;
   const normal=new Uint8Array(slope.length),biome=new Uint8Array(slope.length);
   for(let k=0;k<slope.length;k+=4){
     normal[k]=slope[k];normal[k+1]=slope[k+2];
@@ -30,7 +30,11 @@ function fields(device,land,maps,layout,own){
   const ripple=raw('Eroded ground relief',[512,512],landFlow.value.image.data,'r8unorm');
   const {width,height,depth,data}=landDetail.value.image;
   const fine=raw('Contact relief tiles',[width,height,depth]);
-  const image=list=>own(gpuTextureArray(device,list)).createView();
+  const image=list=>{
+    const texture=own(gpuTextureArray(device,list));
+    images.shareLayers(texture,list);
+    return texture.createView();
+  };
   const colours=image(maps.filter((_,i)=>!(i&1)));
   const normalsAtlas=image(maps.filter((_,i)=>i&1));
   const packed=image([maps.surface]);
@@ -47,7 +51,9 @@ function fields(device,land,maps,layout,own){
     const eye=scans.lodEye;
     uniforms[0]=eye.x;uniforms[1]=eye.y;uniforms[2]=eye.z;uniforms[3]=reach;
     table.fill(0);
-    for(const [key,page] of scans.pages){
+    // The cache also keeps old pages, which may alias a current table cell.
+    for(const key of scans.activeKeys){
+      const page=scans.pages.get(key);
       // Match the signed 10 m page key in relief.js, including negative X.
       const z=Math.floor((key+512)/1024),x=key-1024*z,idx=((z&15)*16+(x&15))*4;
       const layer=page.layer;
@@ -64,7 +70,7 @@ function fields(device,land,maps,layout,own){
   return {group,update,heights};
 }
 
-export async function gpuTerrain({device,globals,code,land,maps}){
+export async function gpuTerrain({device,globals,code,land,maps,images}){
   const d=device,resources=[];
   function own(resource){resources.push(resource);return resource;}
   const stats={};
@@ -78,7 +84,7 @@ export async function gpuTerrain({device,globals,code,land,maps}){
     storage(C|V|F,'uniform'),texture(C|V|F),texture(C|V|F),texture(C|F),texture(C|V),
     texture(C|V,'2d-array'),sampler,sampler,texture(C|F,'2d-array'),texture(C|F,'2d-array'),texture(C|F)
   ]);
-  const selection=layout('Terrain compaction',[storage(C),...Array.from({length:5},()=>storage(C,'storage'))]);
+  const selection=layout('Terrain compaction',[storage(C),...Array.from({length:7},()=>storage(C,'storage'))]);
   const bakeLayout=layout('Terrain page jobs',[storage(C),out,out]);
   const drawLayout=layout('Terrain visible leaves',[storage(V),storage(F),texture(F),texture(F)]);
 
@@ -110,21 +116,23 @@ export async function gpuTerrain({device,globals,code,land,maps}){
   const ranges=own(gpuBuffer(d,terrainHierarchy(land),U.STORAGE,'Survey node bounds'));
   const stream=label=>own(d.createBuffer({label,size:candidates*16,usage:U.STORAGE}));
   const main=stream('Visible terrain patch stream'),shadow=[0,1,2].map(i=>stream('Sunlit terrain patch stream '+i));
-  const start=new Uint32Array(20).map((v,i)=>i%5?0:index.length);
+  const mirror=stream('Reflected terrain patch stream');
+  const pond=stream('Pond terrain patch stream');
+  const start=new Uint32Array(30).map((v,i)=>i%5?0:index.length);
   const indirect=own(d.createBuffer({label:'Terrain indexed draws',size:start.byteLength,
     usage:U.INDIRECT|U.STORAGE|U.COPY_DST|U.COPY_SRC}));
-  const selected=bind(d,selection,[ranges,main,shadow[0],indirect,shadow[1],shadow[2]].map(buffer=>({buffer})));
-  const source=fields(d,land,maps,common,own);
+  const selected=bind(d,selection,[ranges,main,shadow[0],indirect,shadow[1],shadow[2],mirror,pond].map(buffer=>({buffer})));
+  const source=fields(d,land,maps,common,own,images);
   land.gpuTerrainFields={device,layout:common,group:source.group,...source.heights};
-  const cache=createTerrainCache(d,land,stats,{bakeLayout,drawLayout,main,shadow});
+  const cache=createTerrainCache(d,land,stats,{bakeLayout,drawLayout,main,alternate:[...shadow,mirror,pond]});
   const [choose,bake,drawSurface,drawShadow,drawMirror]=await pipelines;
 
-  function render(pass,pipeline,casting=0){
+  function render(pass,pipeline,streamIndex=0){
     pass.setPipeline(pipeline);
     pass.setBindGroup(1,source.group);
-    pass.setBindGroup(2,cache.bindings(casting));
+    pass.setBindGroup(2,cache.bindings(streamIndex));
     pass.setIndexBuffer(indices,'uint16');
-    pass.drawIndexedIndirect(indirect,casting*20);
+    pass.drawIndexedIndirect(indirect,streamIndex*20);
   }
   return {
     stats,
@@ -140,7 +148,7 @@ export async function gpuTerrain({device,globals,code,land,maps}){
       cache.bake(pass,bake);
     },
     draw(pass){render(pass,drawSurface);},
-    reflect(pass){render(pass,drawMirror);},
+    reflect(pass,layer=0){render(pass,drawMirror,4+layer);},
     shadow(pass,layer){render(pass,drawShadow,1+layer);},
     destroy(){
       if(land.gpuTerrainFields?.group===source.group)delete land.gpuTerrainFields;

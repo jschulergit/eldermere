@@ -1,7 +1,8 @@
 import * as T from 'three';
 
-// The source Texture remains reusable by the WebGL path. Compressed blocks
-// go straight to their native mip level without an RGBA staging image.
+// Compressed blocks go straight to their native mip level. Only this
+// backend retires upload-only data. Device recovery and renderer changes
+// reload the document, so the WebGL path always gets intact textures.
 export function texturePool(device){
   const cache=new WeakMap(),pipelines=new Map();
   const sampler=device.createSampler({addressModeU:'repeat',addressModeV:'repeat',magFilter:'linear',minFilter:'linear',mipmapFilter:'linear',maxAnisotropy:4});
@@ -33,12 +34,33 @@ export function texturePool(device){
     }
     device.queue.submit([encoder.finish()]);
   }
-  let bytes=0,blocks=0;
-  const stats=()=>({materialMB:bytes/1048576,compressedMB:blocks/1048576});
+  let bytes=0,blocks=0,retired=0,sharedLayers=0;
+  const stats=()=>({materialMB:bytes/1048576,compressedMB:blocks/1048576,
+    retiredMipMB:retired/1048576,sharedLayers});
+  function retire(t){
+    // writeTexture copies the supplied bytes during the call. Keep the
+    // descriptors and view for materials that arrive later in flight.
+    for(const {data} of t.mipmaps)retired+=data.byteLength;
+    t.mipmaps=[];
+  }
+  function shareLayers(image,list){
+    // Source-mode material mips use the GPU filter, which differs from
+    // the canvas filter for uncompressed arrays. Only share identical
+    // compressed mip chains. The terrain owns this texture's lifetime.
+    for(const [i,t] of list.entries()){
+      if(!t.isCompressedTexture||cache.has(t)||image.format!==t.userData.gpuFormat||
+         image.mipLevelCount!==t.mipmaps.length||image.width!==t.image.width||image.height!==t.image.height)continue;
+      const view=image.createView({dimension:'2d',baseArrayLayer:i,arrayLayerCount:1});
+      cache.set(t,{view});
+      retire(t);
+      sharedLayers++;
+    }
+  }
   function upload(t){
     const source=t.image,{width:w,height:h}=source;
     const compressed=t.isCompressedTexture&&t.userData.gpuFormat;
     if(t.isCompressedTexture&&!compressed)throw Error('Missing native format for '+t.name);
+    if(compressed&&!t.mipmaps.length)throw Error('Retired native texture requires a reload: '+t.name);
     const red=t.format===T.RedFormat;
     const format=compressed||(red?'r8unorm':t.colorSpace===T.SRGBColorSpace?'rgba8unorm-srgb':'rgba8unorm');
     const n=compressed?t.mipmaps.length:t.generateMipmaps?1+Math.floor(Math.log2(Math.max(w,h))):1;
@@ -62,6 +84,7 @@ export function texturePool(device){
     bytes+=cost;
     const entry={view:image.createView(),image,cost,compressed};
     cache.set(t,entry);
+    if(compressed)retire(t);
     const free=()=>{t.removeEventListener('dispose',free);cache.delete(t);image.destroy();bytes-=cost;if(compressed)blocks-=cost;};
     t.addEventListener('dispose',free);
     return entry;
@@ -72,5 +95,5 @@ export function texturePool(device){
   }
   const solid=a=>upload(new T.DataTexture(new Uint8Array([...a,255]),1,1)).view;
   const white=solid([255,255,255]),flat=solid([128,128,255]);
-  return {sampler,view,white,flat,stats};
+  return {sampler,view,white,flat,stats,shareLayers};
 }

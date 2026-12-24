@@ -48,9 +48,11 @@ function combineTree(wood,leaves,collars){
   const ia=wood.index.array,ib=leaves.index.array;
   const offset=a.length/12;
   const combined=new Uint16Array(ia.length+ib.length);
-  const joins=new Float32Array(data.length/3);
-  joins.set(collars);
-  geo.setAttribute('arbJoin',new THREE.BufferAttribute(joins,4));
+  if(collars){
+    const joins=new Float32Array(data.length/3);
+    joins.set(collars);
+    geo.setAttribute('arbJoin',new THREE.BufferAttribute(joins,4));
+  }
   if(data.length/12>65535)throw Error('Tree index overflow');
   combined.set(ia);
   for(let i=0;i<ib.length;i++)combined[ia.length+i]=ib[i]+offset;
@@ -547,7 +549,7 @@ export function treeInstances(scene,species,plants){
   };
 }
 
-export function createForest(scene, trees) {
+export function createForest(scene, trees, nativeTerrain=false) {
   const atlas=(name,srgb=false,anisotropy=1)=>loadTexture('arbor/'+name+'.webp',
     {tiled:name==='branch-detail',srgb,anisotropy});
   const uniforms = {
@@ -579,7 +581,7 @@ export function createForest(scene, trees) {
   }
   const ready = Promise.all([
     geometry('woodland'),geometry('heartwood'),geometry('sprigs'),
-    fetch(asset('collars.bin')).then(r=>r.arrayBuffer()).then(b=>new Float32Array(b)),
+    nativeTerrain?null:fetch(asset('collars.bin')).then(r=>r.arrayBuffer()).then(b=>new Float32Array(b)),
     atlas('canopy',true,4),atlas('far',true),atlas('normals'),
     atlas('branch-normal',false,2),atlas('branch-detail',false,2),
     atlas('sprigs',true,4),atlas('sprigs-normal',false,4),
@@ -593,10 +595,10 @@ export function createForest(scene, trees) {
     let cursor=0;
     for(let k=0;k<models.length;k++){
       const end=cursor+4*wood[k][0].attributes.position.count;
-      models[k].push(combineTree(wood[k][0],twigs[k][0],collars.subarray(cursor,end)));
+      models[k].push(combineTree(wood[k][0],twigs[k][0],collars?.subarray(cursor,end)));
       cursor=end;
     }
-    if(cursor!==collars.length)throw Error('Tree collar data does not match the trunks.');
+    if(collars&&cursor!==collars.length)throw Error('Tree collar data does not match the trunks.');
     oakBark={map:scans[1].barkColour.value,normalMap:scans[1].barkNormal.value};
     const detail=scans.map(scan=>[
       treeMaterials(foliage,{...uniforms,...scan},0),
@@ -636,14 +638,16 @@ export function createForest(scene, trees) {
     });
     sprites.count = trees.length;
     const species=models.map((shapes,k)=>{
-      for(const g of [shapes[0],shapes[2]]){
-        g.computeTangents();
-        g.setAttribute('arbTangent',g.getAttribute('tangent'));
-        g.deleteAttribute('tangent');
+      // Native bark computes the tangent frame from screen derivatives.
+      if(!nativeTerrain){
+        for(const g of [shapes[0],shapes[2]]){
+          g.computeTangents();
+          g.setAttribute('arbTangent',g.getAttribute('tangent'));
+          g.deleteAttribute('tangent');
+        }
+        // Share the frame between LODs so furrows stay aligned at the crossover.
+        shapes[1].setAttribute('arbTangent',shapes[0].getAttribute('arbTangent'));
       }
-      // The reduced mesh selects a subset of the regular vertices. Sharing
-      // their frame keeps furrows aligned while the branch meshes crossfade.
-      shapes[1].setAttribute('arbTangent',shapes[0].getAttribute('arbTangent'));
       return {name:'Woodland • '+k,shapes,materials:detail[k<6?0:k<12?1:2]};
     });
     refresh=treeInstances(scene,species,plants);

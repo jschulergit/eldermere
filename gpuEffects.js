@@ -1,4 +1,5 @@
-import {depthState} from './gpuShared.js';
+import {depthState,bind} from './gpuShared.js';
+import {waterSurfaceWGSL} from './gpuWater.js';
 
 // All these transparencies share a premultiplied HDR target. Emissive dust
 // tips and lamp glows can add light without extinguishing the background.
@@ -194,15 +195,33 @@ fn reflectedLamp(light:vec3f)->f32{
       return vec4f(vec3f(1.,.355,.079)*v.color.x*soft+flame*v.color.y,0.);
     }
     case 4u:{amount=max(0.,exp(-4.3*radius)-.014)+.62*exp(-63.*r2);}
-    default:{
-      let phase=g.eye.w*.37+v.detail.y*.047;
-      let wave=sin(v.uv.x*15.+phase)*cos(v.uv.y*13.+phase);
-      let wisp=sin(dot(v.uv,vec2f(17.,24.))+phase*2.4);
-      let billow=1.-smoothstep(.04,1.,radius+.08*wave+.043*wisp);
-      amount=billow*billow*(.79+.18*wave+.1*wisp);
-    }
+    default:{discard;}
   }
   return v.color*amount;
+}
+
+${waterSurfaceWGSL}
+@group(2) @binding(0) var opaqueDepth:texture_depth_2d;
+@group(2) @binding(1) var<uniform> water:Water;
+@fragment fn smoke(v:Film)->@location(0) vec4f{
+  let radius=2.*length(v.uv);
+  if(radius>=1.){discard;}
+  // Reverse Z. The opaque depth excludes water, so compare separately
+  // with the surface along this pixel's ray, not the billboard centre.
+  if(v.clip.z<textureLoad(opaqueDepth,vec2i(v.clip.xy),0)){discard;}
+  let ndc=v.clip.xy/g.size.xy*vec2f(2.,-2.)+vec2f(-1.,1.);
+  let h=g.invVP*vec4f(ndc,v.clip.z,1.);
+  let world=h.xyz/h.w;
+  let d=normalize(world-g.eye.xyz);
+  if(d.y<-.00001){
+    let level=waterSurface(world,d).level;
+    if(world.y<level&&g.eye.y>level){discard;}
+  }
+  let phase=g.eye.w*.37+v.detail.y*.047;
+  let wave=sin(v.uv.x*15.+phase)*cos(v.uv.y*13.+phase);
+  let wisp=sin(dot(v.uv,vec2f(17.,24.))+phase*2.4);
+  let billow=1.-smoothstep(.04,1.,radius+.08*wave+.043*wisp);
+  return v.color*(billow*billow*(.79+.18*wave+.1*wisp));
 }
 `;
 
@@ -298,6 +317,11 @@ export async function gpuEffects({device,globals,scene,code,land}){
   const module=device.createShaderModule({label:'Tracks, navigation and atmospheric particles',code:code+overlays});
   const layout=device.createPipelineLayout({bindGroupLayouts:[globals]});
   const moteLayout=device.createPipelineLayout({bindGroupLayouts:[globals,terrain.layout]});
+  const smokeInputs=device.createBindGroupLayout({entries:[
+    {binding:0,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:'depth'}},
+    {binding:1,visibility:GPUShaderStage.FRAGMENT,buffer:{type:'uniform'}}
+  ]});
+  const smokeLayout=device.createPipelineLayout({bindGroupLayouts:[globals,terrain.layout,smokeInputs]});
   const blend={operation:'add',srcFactor:'one',dstFactor:'one-minus-src-alpha'};
   const targets=[{format:'rgba16float',blend:{color:blend,alpha:blend}},{format:'rg16float',writeMask:0}];
   function stream(n,shaderLocation=0,stepMode='vertex'){
@@ -308,9 +332,15 @@ export async function gpuEffects({device,globals,scene,code,land}){
       fragment:{module,entryPoint:fragment,targets},primitive:{topology,cullMode:'none'},
       depthStencil:{...depthState,depthWriteEnabled:false}});
   }
-  const [points,footprints,contact,grid,wires,sill]=await Promise.all([
-    stage('mote','illuminate',[{arrayStride:32,stepMode:'instance',attributes:[
-      {format:'float32x4',shaderLocation:0,offset:0},{format:'float32x4',shaderLocation:1,offset:16}]}]),
+  const pointBuffers=[{arrayStride:32,stepMode:'instance',attributes:[
+    {format:'float32x4',shaderLocation:0,offset:0},{format:'float32x4',shaderLocation:1,offset:16}]}];
+  const [points,smokePipe,footprints,contact,grid,wires,sill]=await Promise.all([
+    stage('mote','illuminate',pointBuffers),
+    // Preserve the sky and water alpha markers used by temporal resolve.
+    device.createRenderPipelineAsync({label:'Hearth smoke',layout:smokeLayout,
+      vertex:{module,entryPoint:'mote',buffers:pointBuffers},
+      fragment:{module,entryPoint:'smoke',targets:[{...targets[0],
+        writeMask:GPUColorWrite.RED|GPUColorWrite.GREEN|GPUColorWrite.BLUE}]}}),
     stage('paw','imprint',[stream(4,0,'instance'),stream(4,1,'instance')]),
     stage('underAnimal','shadeFloor',[stream(3),stream(2,1)]),
     stage('reachable','layer',[stream(3),stream(3,1)]),
@@ -322,15 +352,17 @@ export async function gpuEffects({device,globals,scene,code,land}){
     const buffer=device.createBuffer({label,size:Math.max(4,(size+3)&~3),usage:usage|GPUBufferUsage.COPY_DST});
     buffers.push(buffer);return buffer;
   };
-  const ground=[],air=[],lanterns=[],navigation=[],hidden=[];
+  const ground=[],air=[],lanterns=[],navigation=[],hidden=[],smoke=[];
+  let smokeGroup;
   const omit=material=>{
     hidden.push([material,material.visible]);
     material.visible=false;
   };
   scene.traverse(o=>{
     if(o.isPoints&&motes.has(o.name)){
-      const kind=motes.get(o.name),batch=billboard(device,allocate,o,kind,points,terrain.group);
-      air.push(batch);
+      const kind=motes.get(o.name);
+      const batch=billboard(device,allocate,o,kind,kind===5?smokePipe:points,terrain.group);
+      (kind===5?smoke:air).push(batch);
       if(kind===3)lanterns.push(batch);
     }else if(o.isMesh&&/ · (shade|sill)$/.test(o.name)&&o.geometry.attributes.uv){
       omit(o.material);
@@ -353,7 +385,12 @@ export async function gpuEffects({device,globals,scene,code,land}){
   });
   const batches=[...ground,...air,...navigation];
   return {
-    update(){for(const fx of batches)fx.update();},
+    update(){for(const fx of batches)fx.update();for(const fx of smoke)fx.update();},
+    bindSmoke(depth,water){smokeGroup=bind(device,smokeInputs,[depth,{buffer:water}]);},
+    drawSmoke(pass){
+      pass.setBindGroup(2,smokeGroup);
+      for(const fx of smoke)fx.draw(pass);
+    },
     draw(pass){for(const fx of batches)fx.draw(pass);},
     reflect(pass){for(const fx of lanterns)fx.draw(pass);},
     dispose(){

@@ -11,6 +11,15 @@ async function scannedTimber({key,meshes}){
     fetch('assets/'+file).then(r=>{if(!r.ok)throw Error(file);return r.arrayBuffer()}),
     texture(key+'_diff.webp',false,true),texture(key+'_nor_gl.webp',false),texture(key+'_arm.webp',false)
   ]);
+  // These scans load only on the first Cinematic visit. All four requests
+  // have settled, including any original-image fallback.
+  if(globalThis.elderRelease){
+    globalThis.elderRelease('assets/'+file);
+    for(const t of [map,normalMap,arm]){
+      globalThis.elderRelease('assets/'+t.name);
+      globalThis.elderRelease('assets-ktx/'+t.name+'.ktx2');
+    }
+  }
   const material=new T.MeshStandardMaterial({map,normalMap,aoMap:arm,roughnessMap:arm,roughness:.97,color:0xe0dacc});
   return meshes.map(layout=>{
     const geometry=new T.BufferGeometry();

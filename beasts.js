@@ -1,7 +1,6 @@
-import * as T from 'three';
+import * as T from './lib/three.core.min.js';
 import {fieldFeatures,orbits} from './fieldFeatures.js';
-import {lightField} from './lamps.js';
-import {groom,groomed} from './pelage.js';
+import {groom} from './pelage.js';
 import {hart,hasHart,hartPigment,hartTint} from './hart.js';
 import {fieldCoat,hasCoat} from './fieldCoats.js';
 
@@ -10,33 +9,7 @@ import {fieldCoat,hasCoat} from './fieldCoats.js';
 const {PI,cos,sin,hypot,sqrt,atan2,abs,max,min}=Math, TAU=2*PI;
 const clamp=x=>min(1,max(0,x));
 const warm=0xffedcb,black=0x241917,ink=0x171415,ivory=0xffedc8;
-const pelts=new T.MeshStandardMaterial({vertexColors:true,roughness:.81,side:T.DoubleSide});
-// A soft guard-hair pattern in bind space stays on the animal as it walks.
-// Attenuate it before the footprint becomes smaller than a pixel.
-pelts.onBeforeCompile=shader=>{
-  shader.vertexShader='attribute float guardScale; varying vec3 coatPoint;\n'+shader.vertexShader.replace('#include <begin_vertex>',
-    '#include <begin_vertex>\n coatPoint = position * abs(guardScale);if(guardScale<0.)coatPoint.x-=6.;');
-  shader.fragmentShader='varying vec3 coatPoint;\n'+shader.fragmentShader.replace('#include <color_fragment>',`
-    #include <color_fragment>
-    vec3 fur=vec3(coatPoint.x,coatPoint.y-.16*coatPoint.z,coatPoint.z)*vec3(205.,196.,39.);
-    float w=1.-smoothstep(.4,2.5,length(fwidth(fur)));
-    vec3 k=fract(floor(fur)*vec3(.11369,.13787,.10991));
-    k+=dot(k,k.yzx+19.19);
-    diffuseColor.rgb*=1.+w*.28*(fract((k.x+k.y)*k.z)-.5);
-    // Fawn markings follow a continuous patch of shoulder and flank fur.
-    if(coatPoint.x < -3.0){
-      vec2 uv=coatPoint.zy*vec2(9.2,14.);
-      uv.x+=floor(uv.y)*.41;
-      vec2 spot=fract(uv)-.5;
-      float delta=fract(sin(dot(floor(uv),vec2(35.1,83.4)))*2395.);
-      float opacity=1.-smoothstep(.0,.26,length(spot+vec2(.0,(delta-.5)*.43)));
-      float flank=smoothstep(.799,.906,coatPoint.y)*(1.-smoothstep(1.071,1.15,coatPoint.y));
-      flank*=1.-smoothstep(.259,.475,coatPoint.z);
-      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.83,.67,.45),flank*opacity*step(.15,delta));
-    }
-  `);
-};
-lightField(pelts);
+const {pelts,groomed}=typeof document==='undefined'?{}:await import('./coatMaterials.js');
 const traits={
  // coat options, belly, saddle, height, hip z, shoulder z, stance width,
  // base of neck (y,z), head pivot (y,z), face length, muzzle drop, ear length
@@ -47,40 +20,100 @@ const traits={
  boar:[[0x584339,0x644636,0x463830],0x704c36,0x352928,.82,-.353,.313,.119,.585,.327,.663,.601,.441,.112,.157],
  squirrel:[[0xb65828,0xa44221,0xcc6024],0xf6d7b1,0x832b16,.133,-.052,.063,.031,.088,.067,.133,.117,.082,.014,.046]
 };
-// Share identical sculpt/coat combinations among individuals, while each
-// animal retains its own skeleton, stride phase and facial expressions.
+// Only the bind geometry is immutable. Even identical coats need separate
+// skeletons, stride phases and facial controls. A palette is not a seed.
 const forms=new Map();
-function retainForm(key,geo){
-  forms.delete(key);forms.set(key,geo);
-  geo.userData.holders=(geo.userData.holders||0)+1;
+const formKey=(species,seed,variant)=>species+':'+variant+':'+seed;
+export const cachedCoat=a=>forms.has(formKey(a.species,a.seed,a.variant));
+
+// Charge the typed arrays of released and prefetched coats. Referenced
+// geometries stay pinned, irrespective of herd size or graphics preset.
+export const coatStats={idleBytes:0,activeBytes:0,idleLimit:48*1024*1024,evictions:0};
+// Coats often have identical topology. Some antlers have extra branches,
+// so check every index before sharing. Keep separate Three attributes for
+// independent WebGL disposal, sharing only the underlying typed array.
+const topologies=new Map();
+function internIndices(geo){
+  const array=geo.index.array;
+  candidate:for(const other of topologies.keys()){
+    if(other.length!==array.length||other.constructor!==array.constructor)continue;
+    for(let i=0;i<array.length;i++)if(array[i]!==other[i])continue candidate;
+    geo.index.array=other;
+    return;
+  }
+  topologies.set(array,{active:0,idle:0});
 }
-function releaseForm(geo){
-  if(!geo.userData.holders){geo.dispose();return;}
-  geo.userData.holders--;
-  // Keep a small warm set for a return flight. Never evict a skin still
-  // shared by another live member of the herd.
-  if(forms.size>12)for(const [key,entry] of forms){
+function charge(geo,active,idle){
+  const bytes=geo.userData.coatBytes,index=geo.index.array,refs=topologies.get(index);
+  const before=refs.active>0,wasIdle=!before&&refs.idle>0;
+  refs.active+=active;refs.idle+=idle;
+  // An index shared by active and idle coats is already pinned. Account
+  // its bytes just once, moving them to idle when the last user leaves.
+  coatStats.activeBytes+=active*bytes+index.byteLength*(Number(refs.active>0)-Number(before));
+  coatStats.idleBytes+=idle*bytes+index.byteLength*(Number(!refs.active&&refs.idle>0)-Number(wasIdle));
+  if(!refs.idle&&!refs.active)topologies.delete(index);
+}
+function register(key,geo){
+  const info=geo.userData;
+  info.coatKey=key;
+  info.holders=0;
+  internIndices(geo);
+  info.coatBytes=0;
+  for(const a of Object.values(geo.attributes))info.coatBytes+=a.array.byteLength;
+  forms.set(key,geo);
+}
+function retainForm(key,geo){
+  const info=geo.userData;
+  const cold=!info.coatKey;
+  if(cold)register(key,geo);
+  if(info.holders++===0)charge(geo,1,cold?0:-1);
+}
+function keepIdle(geo,fromActive){
+  const {coatKey}=geo.userData;
+  forms.delete(coatKey);forms.set(coatKey,geo);
+  charge(geo,fromActive?-1:0,1);
+  if(coatStats.idleBytes<=coatStats.idleLimit)return;
+  for(const [key,entry] of forms){
     if(entry.userData.holders)continue;
-    forms.delete(key);entry.dispose();
-    if(forms.size<=12)break;
+    forms.delete(key);
+    charge(entry,0,-1);
+    coatStats.evictions++;
+    entry.dispose();
+    if(coatStats.idleBytes<=coatStats.idleLimit)break;
   }
 }
-function formKey(species,seed,variant){
- const n=species==='deer'?3:traits[species][0].length;
- return species+'-'+variant+'-'+(seed%n)+(species==='goat'?'-'+((seed>>>3)%6):'');
+function releaseForm(geo){
+  if(!geo.userData.coatKey){geo.dispose();return;}
+  if(--geo.userData.holders>0)return;
+  keepIdle(geo,true);
 }
-export const cachedCoat=a=>forms.has(formKey(a.species,a.seed,a.variant));
+export function acceptCoat(animal,{index,attributes}){
+  // A close encounter can win the race and build this skin synchronously.
+  if(cachedCoat(animal))return;
+  const geo=new T.BufferGeometry();
+  for(const [name,{array,itemSize}] of Object.entries(attributes))
+    geo.setAttribute(name,new T.BufferAttribute(array,itemSize));
+  geo.setIndex(new T.BufferAttribute(index,1));
+  register(formKey(animal.species,animal.seed,animal.variant),geo);
+  keepIdle(geo,false);
+}
+export function buildCoat({species,seed,variant}){
+  return buildBeast(species,seed,variant,true,true);
+}
 export function makeBeast(species,seed,variant,cinematic=false){
+  return buildBeast(species,seed,variant,cinematic,false);
+}
+function buildBeast(species,seed,variant,cinematic,geometryOnly){
  const deer=species==='deer',fox=species==='fox',rabbit=species==='rabbit',boar=species==='boar',squirrel=species==='squirrel';
  const young=variant==='young',buck=deer&&variant==='male',small=rabbit||squirrel,goat=species==='goat';
  const [palette,belly,dorsal,H,hip,shoulder,stance,ny,nz,bindY,bindZ,L,drop,earH]=traits[species];
- const red=cinematic&&deer&&hasHart,hy=red?1.305:bindY,hz=red?1.109:bindZ;
+ const red=cinematic&&deer&&hasHart(),hy=red?1.305:bindY,hz=red?1.109:bindZ;
  const field=cinematic&&hasCoat(species);
  const cacheKey=formKey(species,seed,variant);
  let rng=seed>>>0;
  const random=()=>((rng=Math.imul(1664525,rng)+1013904223>>>0)/4294967296);
  const offset=random()*TAU;
- const cached=cinematic&&forms.get(cacheKey);
+ const cached=!geometryOnly&&cinematic&&forms.get(cacheKey);
  const coat=deer?new T.Color(...hartPigment(buck,young)).multiplyScalar(.89*hartTint(seed)).getHex():
    young&&boar?0xa4612e:palette[Math.abs(seed)%palette.length|0];
  const billy=goat&&variant==='male',pattern=goat?(seed>>>3)%6:0;
@@ -469,6 +502,7 @@ export function makeBeast(species,seed,variant,cinematic=false){
  const geo=cached||makeGeometry();
  // Drop intermediate loft arrays once their typed GPU buffers are built.
  pos.length=rgb.length=skin.length=weight.length=idx.length=types.length=0;
+ if(geometryOnly)return geo;
  if(cinematic)retainForm(cacheKey,geo);
  const mesh=new T.SkinnedMesh(geo,cinematic?groomed:pelts);mesh.name=species;
  if(field){

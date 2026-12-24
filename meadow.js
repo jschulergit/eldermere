@@ -238,6 +238,7 @@ function foliageMaterial() {
 
 // Distribute clumps over a jittered grid in each cell. Both the positions and
 // the bloom patches regenerate identically after flying to a different coast.
+const emptyCover = new Float32Array(0)
 function populate(cell, layer, surfaceAt, ecology) {
   const { x, z } = cell, { grid, id, beds } = layer
   const cx = CELL*(x+.5), cz = CELL*(z+.5)
@@ -247,7 +248,7 @@ function populate(cell, layer, surfaceAt, ecology) {
   // them, with the same terrain and path exclusions as ordinary grasses.
   if (native) {
     const spread = .19*Math.sin(cx*.064+cz*.139+id*17)+.16*Math.sin(cz*.17-cx*.086+id*4)
-    if (fit(cell.site)+spread < 1.075) return []
+    if (fit(cell.site)+spread < 1.075) return emptyCover
   }
   const rng = randomSequence(Math.imul(x,73856093) ^ Math.imul(z,19349663) ^ Math.imul(id+1,83492791))
   const site={}
@@ -282,7 +283,8 @@ function populate(cell, layer, surfaceAt, ecology) {
     out[i++] = Math.round(tint*255) + .31 + .66*site.moisture
     out[i++] = .86 + rng()*.26
   }
-  return out.subarray(0,i)
+  // A subarray would retain the entire staging grid for a sparse patch.
+  return !i ? emptyCover : i===out.length ? out : out.slice(0,i)
 }
 
 // Suitability by growth habit. Altitude and slope favour low alpine cover,

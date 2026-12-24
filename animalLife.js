@@ -373,7 +373,7 @@ export function createLife(nav,land,survey,ecology){
     }
     return result;
   }
-  function update(dt,eye,hour,focus=null,keepLensClear=false){
+  function update(dt,eye,hour,focus=null,keepLensClear=false,flightStart){
     viewer=focus?null:eye;
     stream(eye||focus);
     if(dt<=0)return;
@@ -391,9 +391,8 @@ export function createLife(nav,land,survey,ecology){
     }
     budget=28;
     for(const a of animals){
-      // A low tracking camera can be on a herd member's route. Keep the
-      // normal stand-off buffer at the lens while the watched stag ignores
-      // it. Beyond the buffer the rest of the herd grazes freely.
+      // Nearby herd members avoid walking into the showcase lens. Only
+      // actual contact starts a retreat. The watched stag ignores the lens.
       if(keepLensClear)viewer=a!==focus&&(a.retreat||sq(a,eye)<3.16**2)?eye:null;
       const near=focus?sq(a,focus)<78**2:eye&&sq(a,eye)<78**2;
       a.aiDelay+=dt;
@@ -405,7 +404,7 @@ export function createLife(nav,land,survey,ecology){
       a.fatigue=need(a.fatigue,f==='rest'||f==='climb'?-.114:.002+a.speed*.0025,t);
       a.curiosity=need(a.curiosity,.019,t);
       a.think-=t;
-      const avoiding=near&&viewer&&viewerResponse(nav,a,viewer,now,stop,stats);
+      const avoiding=near&&viewer&&viewerResponse(nav,a,viewer,now,stop,stats,flightStart,land.fineHeight);
       if(!avoiding&&a.think<=0){
         a.think=(near?.14:.43)+random()*.12;
         const list=a.species==='fox'||a.species==='rabbit'||a.species==='squirrel'?neighbors(a):[];

@@ -281,16 +281,20 @@ function pose(a,t,small){
 export function townsfolk(scene,towns){
   const material=new T.MeshStandardMaterial({vertexColors:true,side:T.DoubleSide,roughness:.91});
   lightField(material);
-  const squares=towns.map(town=>({town,crew:null}));
+  const squares=towns.map(town=>({town,crew:null})),idle=new Set();
   return {update(camera,clock,night){
     const p=camera.position;
     for(const entry of squares){
       const {town}=entry;
       const d2=(p.x-town.x)**2+(p.y-town.y)**2+(p.z-town.z)**2;
       if(d2>136*136){
-        if(entry.crew)entry.crew.mesh.visible=false;
+        if(entry.crew){
+          entry.crew.mesh.visible=false;
+          idle.add(entry);
+        }
         continue;
       }
+      idle.delete(entry);
       if(!entry.crew){
         entry.crew=company(town,material);
         scene.add(entry.crew.mesh);
@@ -301,6 +305,15 @@ export function townsfolk(scene,towns){
       const count=Math.max(2,actors.length-Math.floor(night*(actors.length-1.7)));
       mesh.geometry.setDrawRange(0,actors[count-1].end);
       for(let i=0;i<count;i++)pose(actors[i],clock,small);
+    }
+    // Keep the last two squares warm for a return flight. A rebuilt crew
+    // uses the same town seed and absolute clock, including walking phases.
+    while(idle.size>2){
+      const entry=idle.values().next().value,{mesh}=entry.crew;
+      idle.delete(entry);
+      mesh.removeFromParent();
+      mesh.skeleton.dispose();mesh.geometry.dispose();
+      entry.crew=null;
     }
   }};
 }

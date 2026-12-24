@@ -8,10 +8,10 @@
 
 | Scene setting | Effect |
 | --- | --- |
-| Renderer | Automatic tries native WebGPU first. WebGL 2 selects the compatibility path directly. Switching renderers reloads the viewer and restarts the simulation. |
+| Renderer | Automatic tries native WebGPU first. WebGL 2 selects the compatibility path directly. Switching renderers carries the selected destination or free-flight camera and graphics preset across a reload. The simulation restarts. |
 | Graphics | Auto adapts to sustained frame rate. Performance, High and Ultra use progressively larger pixel budgets. Cinematic disables adaptive resolution and uses the display’s pixel ratio up to device limits. |
 | Terrain cache | Set the WebGPU virtual texture cache to 16, 32, 48, 64, 96 or 128 MiB. The default is 48 MiB. Changes take effect in flight. The preference persists where browser storage is available. |
-| Pass timings | **F8** opens or closes the timing panel independently of the flight overlay. |
+| Pass timings | **F8** starts and stops per-pass timing. Closing the panel stops new timing queries and ignores late results. Auto resolution and the normal frame counter keep running. |
 
 The page budget applies to two terrain atlases. Source maps, the terrain survey, displacement data, mesh and instance buffers, shadow maps, depth, HDR colour and frame history have separate allocations. The displayed texture payload sums one copy of each loaded static map. Mesh buffers cover indexed scene geometry and skin data. No counter in the panel represents total device memory.
 
@@ -31,12 +31,49 @@ Try these links from the local server. The same options work on the standalone H
 4. **Texture compression.** Local Basis Universal workers transcode mipmapped KTX2 derivatives to BC, ASTC or ETC2 according to supported formats. Missing derivatives and unsupported formats fall back to original files. All source images are retained. See the [texture guide](tools/README.md) for rebuild commands, format selection, checks and credits.
 5. **Virtual texturing.** The CPU requests visible tiles across 12 mip levels and tracks reuse in a rolling page table. Compute shaders bake up to 12 new pages per frame from the survey and material library. Each page contains two 128 × 128 RGBA8 tiles with borders. At 128 KiB per pair, the default budget holds 384 pages. Missing fine tiles use coarser data or the source shader while the cache fills. Teleports can briefly soften surface detail.
 6. **Terrain streaming.** GPU threads select patches from nested distance bands, preserve shore detail and join edges with different resolutions. The vertex shader reconstructs each patch from shared grid indices, the survey and nearby displacement pages. This streams draw geometry from a local dataset. The island survey and material library stay resident and no network tile service is required.
-7. **Motion and lighting.** Current and previous camera, object and joint transforms capture movement, including wind deformation. The main and reflected views use fixed pixel centres. A directional filter smooths high-contrast edges and isolated foliage samples before the temporal pass reprojects HDR history, rejects depth changes, clamps outliers using a 3 × 3 colour neighborhood and reduces accumulation during motion. View changes and resizes invalidate history. Performance mode skips temporal accumulation. The water and sky bypass opaque history to avoid trails. WebGPU draws an extra mirrored view of the nearby pond or the main water plane. The reflected view has a wider projection to cover displaced samples at the image edges. Other water uses screen-space reflections and sky fill. A tiled wave field and depth sampled from the original land survey control shoreline colour and foam. WebGL uses planar mirrors and blended shadow cascades. The two renderers can differ in reflections, lighting and foliage. Very fine foliage and specular ripples may shimmer in motion.
+7. **Motion and lighting.** Current and previous camera, object and joint transforms capture movement, including wind deformation. The main and reflected views use fixed pixel centres. A directional filter smooths high-contrast edges and isolated foliage samples before the temporal pass reprojects HDR history, rejects depth changes, clamps outliers using a 3 × 3 colour neighborhood and reduces accumulation during motion. View changes and resizes invalidate history. Performance mode skips temporal accumulation. The water and sky bypass opaque history to avoid trails. Both renderers keep river and sea reflections independent from nearby ponds. WebGPU uses a wider reflected projection to cover displaced samples at the image edges. A tiled wave field and depth sampled from the original land survey control shoreline colour and foam. The two renderers can differ in reflections, lighting and foliage. Very fine foliage and specular ripples may shimmer in motion.
 8. **Timings.** Native GPU timestamps use three asynchronous readback slots. WebGL uses the disjoint timer extension when available. Without timestamp support, the panel labels CPU encoding or submission time explicitly. The pass sum excludes simulation, presentation, browser scheduling and some uploads. Small passes can round to zero. Use frame rate to assess the entire application.
 
 ![Shoreline, vegetation and deer from the far bank](NativePond.jpg)
 
+## What stays in memory
+
+The WebGPU renderer uploads the horizon forest once, reuses flag and trail buffers, and keeps separate draw lists for the camera, water and sun. A previous-frame depth test uses the projection that wrote the depth. During a resize, each shadow map survives if its own resolution stays the same. Scene colour temporarily occupies the next history slot until lighting finishes, saving one full-size HDR image.
+
+Both renderers use indexed building faces and the same deterministic pond and relief calculations. A worker prepares likely ground tiles ahead of the camera. The renderer immediately builds any missing tile needed for the current frame. Only the current set goes into the wrapped lookup table, even when returning to an earlier location. Native terrain skips WebGL-only geometry and tree attributes, shares the post-occlusion biome survey and uses compatible texture-array layers directly. Native uploads release consumed compressed mip data. A device recovery reloads the scene from the original package.
+
+| Resource | Retention rule |
+| --- | --- |
+| Native scene meshes | Keep all current meshes. Evict unused meshes after 180 frames or sooner when idle buffers exceed 64 MiB. |
+| Detailed animal coats | Build from the complete animal seed. Keep active coats pinned. Reuse identical indices and keep up to 48 MiB of idle geometry, including prefetched coats. |
+| Village residents | Keep the current crew and up to two recently visited crews. |
+| WebGL Cinematic meadow | Release dormant staging after eight seconds on another preset. Restore the saved ground heights and seeded rows when returning. Re-entry can cost a frame. |
+| Local and standalone assets | The local server revalidates unchanged files. The standalone viewer releases consumed image pairs and retains deferred assets until needed. Both source and KTX2 files remain in the distribution. |
+
+## Performance checks against 069fa58
+
+These are samples from one machine running Chrome at 1920 × 1080 in Cinematic. Rerun on the target hardware. The browser memory counter covers main-page backing stores. GPU buffer counts exclude textures and driver allocations. Active herd sizes vary with elapsed time and travel.
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| WebGPU median frame-script time at Deer Pond, instrumented | 12.0 ms | 5.7 ms |
+| WebGPU average buffer writes per frame there, including streaming | 5.06 MiB | 1.52 MiB |
+| WebGPU main-page backing stores after three circuits and settling | 905 MiB | 714 MiB |
+| Native mesh buffers immediately after the second return | 397 MiB | 283 MiB |
+| Native mesh buffers after settling at Deer Pond | 157 MiB | 284 MiB |
+| WebGL main-page backing stores after settling | 962 MiB | 1,044 MiB |
+| WebGPU median / 95th percentile frame interval at Deer Pond | 26.7 / 53.2 ms | 26.6 / 40.0 ms |
+| WebGL median / 95th percentile frame interval at Deer Pond | 26.6 / 26.8 ms | 26.6 / 26.8 ms |
+
+Fixing seed collisions increases active herd memory. The old cache gave some different animals the same coat. The idle budgets leave those live animals at full detail. Fast travel can still hitch during compilation and cold builds. The worst frame on one 90-frame flight went from 414 to 267 ms on WebGPU and from 387 to 440 ms on WebGL. These flights cover different distances because they run for a fixed frame count.
+
+Across 16 fixed-camera comparisons on the two renderers, the largest mean absolute RGB channel difference was 0.262 on a 0–255 scale. The detailed coats can differ where animals previously used another animal’s seed. The specialized shadow pass matched all 30,408,704 depth samples but gave no consistent timing gain in two runs. The production renderer keeps the existing shadow shaders, cascades and update rates.
+
 ## Lighting checks
+
+At the [Eastwatch chimney at midnight](http://127.0.0.1:4196/?night&cinematic&flight=1197.60022,22.77858,-432.34579,-0.04428,-0.91105,58), follow the smoke from the roof across the ocean horizon. WebGPU blends the plume after water and sky in the same HDR pass. Roofs and trees still block it, and the water intersection test uses the same shoreline cells as the visible ponds. WebGL draws smoke after the depth-writing water surfaces.
+
+At [Longwater at midnight](http://127.0.0.1:4196/?night&cinematic&flight=-169.04,47.32,796.86,-0.305258,0.20944,58), turn left and right. The arches should stay reflected as Deer Pond comes into view. Each nearby pond can have its own reflected camera, up to two at once. This covers the closest pairs on the current island. WebGPU fades pond mirrors to screen-space reflections and sky lighting from 48 to 58 metres. WebGL blends to environmental lighting from 26 to 48 metres. Distant ponds require no additional scene renders.
 
 Compare [River Landing](http://127.0.0.1:4196/?cinematic#landing) at 16:00 and midnight. Visit [the bridge lantern](http://127.0.0.1:4196/?night&cinematic#lantern) to inspect the light and shadow on the ironwork. The WebGPU renderer uses separate shadow maps for close detail, the valley and the distant hills. Warm direct and reflected sunlight varies with the hour. At night, look down at [Lantern Walk](http://127.0.0.1:4196/?night&cinematic#lamplit) to see highlights along the edges of the paving.
 
@@ -97,14 +134,23 @@ node server.mjs 4196
 In another terminal, run the wildlife tests and transcode checks. The browser test additionally needs a WebGPU-capable Chrome installation and the optional Playwright Core package.
 
 ```sh
-node --test wildlife.test.mjs
+node --test wildlife.test.mjs coat.test.mjs
+node tools/check-relief.mjs
 node tools/check-textures.mjs
 npm install --no-save --package-lock=false --ignore-scripts --prefix tools playwright-core
 node tools/check-renderer.mjs
+node tools/check-background.mjs
+node tools/check-longwater.mjs
+node tools/check-smoke.mjs
 node tools/check-stability.mjs
 node tools/check-tree-lod.mjs
+node tools/check-resources.mjs
+node tools/check-wildlife.mjs
+node tools/check-fauna-lod.mjs
 ```
 
 The stability check holds the scene still at Castle Shore while rendering 17 consecutive frames at 16:00 and midnight. It measures changes in the roofs, trees and water on WebGPU and WebGL2. The tree check isolates three existing trees through browser test overrides and measures coverage before temporal filtering. It requires the local server. The renderer check exercises a five-second 1080p frame sample, timings, cache changes, camera jumps, right-button flight, an odd-sized viewport, pause and resume, renderer switching and a WebGPU-disabled original-texture run. Set `ELDERMERE_BROWSER` to `msedge` for Edge. Pass the standalone document’s file URL as the first argument to test it with the network disabled.
+
+The resource and fauna LOD checks require the local server. They instrument only the test page. The resource check covers the two terrain round trips, prior clip planes, hidden queries, uploads, shadows and renderer handoff. The wildlife check accepts a standalone file URL and verifies real worker output in addition to close views.
 
 Run `node portable.mjs` after editing the source. The standalone build embeds the original textures, compressed derivatives, decoder and viewer code. The offline package is larger because both texture sets are preserved.

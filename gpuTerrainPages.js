@@ -50,14 +50,14 @@ function requests(camera,land,reach,resident){
   return jobs;
 }
 
-export function createTerrainCache(d,land,stats,{bakeLayout,drawLayout,main,shadow}){
+export function createTerrainCache(d,land,stats,{bakeLayout,drawLayout,main,alternate}){
   const usage=GPUBufferUsage.COPY_DST|GPUBufferUsage.STORAGE;
   const batch=new Uint32Array(maxJobs*4);
   const slots=new Uint32Array(levels*ring*ring);
   const jobs=d.createBuffer({label:'Terrain material bake requests',usage,size:batch.byteLength});
   const table=d.createBuffer({label:'Virtual terrain texture mappings',usage,size:slots.byteLength});
   const resident=new Map();
-  let pool,colour,detail,bakeGroup,drawGroup,shadowGroup,reach;
+  let pool,colour,detail,bakeGroup,drawGroups,reach;
   let age=0,prior=null,pending=true;
 
   function resize(vtMB){
@@ -70,8 +70,7 @@ export function createTerrainCache(d,land,stats,{bakeLayout,drawLayout,main,shad
     detail=atlas('Ground normal, occlusion and moisture cache');
     const layers=[colour.createView(),detail.createView()];
     bakeGroup=bind(d,bakeLayout,[{buffer:jobs},...layers]);
-    drawGroup=bind(d,drawLayout,[{buffer:main},{buffer:table},...layers]);
-    shadowGroup=shadow.map(buffer=>bind(d,drawLayout,[{buffer},{buffer:table},...layers]));
+    drawGroups=[main,...alternate].map(buffer=>bind(d,drawLayout,[{buffer},{buffer:table},...layers]));
     resident.clear();
     slots.fill(0);d.queue.writeBuffer(table,0,slots);
     pool=Array.from({length:capacity},(_,slot)=>({slot,age:-1,id:null}));
@@ -149,7 +148,7 @@ export function createTerrainCache(d,land,stats,{bakeLayout,drawLayout,main,shad
       pass.setBindGroup(2,bakeGroup);
       pass.dispatchWorkgroups(tile/8,tile/8,stats.uploads);
     },
-    bindings(shadowPass){return shadowPass?shadowGroup[shadowPass-1]:drawGroup;},
+    bindings(streamIndex){return drawGroups[streamIndex];},
     destroy(){colour?.destroy();detail?.destroy();jobs.destroy();table.destroy();}
   };
 }

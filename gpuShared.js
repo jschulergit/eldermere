@@ -17,7 +17,9 @@ struct View {
   eye:vec4f, lastEye:vec4f, sun:vec4f, key:vec4f,
   sky:vec4f, ground:vec4f, fog:vec4f, size:vec4f,
   clip:vec4f, wind:vec4f, moon:vec4f, lens:vec4f,
-  midVP:mat4x4f, farVP:mat4x4f, cascade:vec4f
+  midVP:mat4x4f, farVP:mat4x4f, cascade:vec4f,
+  priorClip:vec4f, // previous near, projection Z scale and offset, horizontal focal length
+  ponds:vec4f // two optional reflection heights, followed by their blend weights
 }
 @group(0) @binding(0) var<uniform> g:View;
 @group(0) @binding(1) var minDepth:texture_2d<f32>;
@@ -123,10 +125,10 @@ fn occluded(center:vec3f,radius:f32)->bool{
   if(g.size.z<.5){return false;}
   let c=g.prevVP*vec4f(center,1.);
   let r=radius+length(g.eye.xyz-g.lastEye.xyz)+.06;
-  if(c.w<=r+g.clip.x){return false;}
+  if(c.w<=r+g.priorClip.x){return false;}
   let ndc=c.xy/c.w;
   let dims=vec2f(textureDimensions(minDepth,0));
-  let span=vec2f(.5)*r*(vec2f(g.clip.z*g.size.y/g.size.x,g.clip.z)+abs(ndc))/(c.w-r)+2./dims;
+  let span=vec2f(.5)*r*(vec2f(g.priorClip.w,g.clip.z)+abs(ndc))/(c.w-r)+2./dims;
   let uv=.5+ndc*vec2f(.5,-.5);
   if(any(abs(uv-.5)+span>=vec2f(.499))){return false;}
   let px=2.*span*dims;
@@ -136,7 +138,8 @@ fn occluded(center:vec3f,radius:f32)->bool{
   let hi=vec2i((uv+span)*s);
   let a=min(textureLoad(minDepth,lo,level).x,textureLoad(minDepth,hi,level).x);
   let b=min(textureLoad(minDepth,vec2i(hi.x,lo.y),level).x,textureLoad(minDepth,vec2i(lo.x,hi.y),level).x);
-  let nearest=g.clip.x*g.clip.y/max(.0001,(c.w-r)*(g.clip.y-g.clip.x))-g.clip.x/(g.clip.y-g.clip.x);
+  // Reversed Z from the projection that actually wrote the depth pyramid.
+  let nearest=g.priorClip.z/(c.w-r)-g.priorClip.y;
   return min(a,b)>nearest*1.025+.0000002;
 }
 `;

@@ -116,6 +116,9 @@ float valueNoise(vec2 p){
 }
 float ao(vec3 pos,float z){
   vec3 dx=dFdx(pos),dy=dFdy(pos);
+  // Keep derivatives uniform across the quad. Beyond the contact fade or
+  // on the sky, no depth samples from this term can affect the output.
+  if(z>=690.||z>=farZ*.995)return 1.;
   if(cinema>.5&&z<27.){
     // Choose neighbours on the same surface when fine hairs break a
     // derivative quad, so a single strand cannot darken four skin pixels.

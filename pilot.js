@@ -1,6 +1,7 @@
 import * as T from 'three';
 import {townStops,bridgeStops,merchantMap,overBridge,visitView} from './atlas.js';
 import {animalStops} from './wildwood.js';
+import {eyeHeight} from './personalSpace.js';
 const V=T.Vector3,el=id=>document.getElementById(id),clamp=T.MathUtils.clamp;
 const boostFactor=4;
 const landmarks=[
@@ -47,6 +48,10 @@ const village=[
   ['Castle Shore',[-27,24,-395],[-135,30,-105],null,'castleshore']
 ];
 const places=[...landmarks,...flora,...village],spots=[...places,...townStops,...bridgeStops,...animalStops];
+// Landmarks keep their numeric hotkeys. These stable slugs distinguish
+// the Stonebridge overlook from the bridge walk and the two pond views.
+const landmarkIds=['','overlook','millfields','mirrorlake','watchtower','island','priory','hall','landing','grove'];
+const viewId=i=>spots[i][4]??landmarkIds[i];
 const route=[
 [69,81,261,-18,46,-32],[32,57,231,-65,33,-22],[-4,33,172,-49,22,-13],[5,21,106,-36,16,-50],[-5,20,29,-91,36,-97],[-12,47,-46,-130,68,-96],[-51,76,-129,-130,78,-117],[-101,90,-201,-124,70,-89],[-208,127,-213,-25,42,-109],[-278,154,-301,62,61,-334],[-218,129,-443,11,37,-491],[-69,49,-478,168,36,-390],[62,28,-406,118,35,-244],[112,47,-285,156,58,-101],[185,101,-151,166,54,-3],[243,79,-39,146,34,17],[252,76,51,102,26,11],[196,71,136,34,22,51],[113,65,205,-41,32,27]
 ];
@@ -77,10 +82,9 @@ export function pilot(canvas,camera,land,refresh,time,woodland){
   }
   function manual(){
     if(woodland.focus)woodland.release();
-    if(lens!==null)markPortrait(false);
     if(tour)setTour(false);
     at=0;
-    if(!free){free=true;name();}
+    if(!free){free=true;markPortrait(false);name();}
   }
   function collection(){
     return townStops.includes(spots[index])?townStops:bridgeStops.includes(spots[index])?bridgeStops:animalStops.includes(spots[index])?animalStops:places;
@@ -97,10 +101,10 @@ export function pilot(canvas,camera,land,refresh,time,woodland){
   }
   function markPortrait(active,next=''){
     el('stagView').setAttribute('aria-pressed',String(active));
-    if(el('loading')||(!active&&location.hash!=='#showcase'))return;
+    if(!initialized)return;
     const url=new URL(location.href);
     url.hash=active?'showcase':next||'';
-    try{history.replaceState(history.state,'',url);}catch{}
+    if(url.hash!==location.hash)try{history.replaceState(history.state,'',url);}catch{}
   }
   function normalLens(){
     if(lens===null)return;
@@ -110,11 +114,11 @@ export function pilot(canvas,camera,land,refresh,time,woodland){
   function seeStag(){
     jump(spots.indexOf(animalStops[0]),woodland.selectEvent('showcase'));
   }
-  function jump(n,individual){
+  function jump(n,individual,slug){
     if(individual?.showcase){
       if(el('paths').checked)woodland.display.setVisible(false);
       portraitLens(35);
-      if(el('quality').value!=='3'){
+      if(el('quality').value!=='3'&&(initialized||!explicitQuality)){
         el('quality').value='3';
         el('quality').onchange?.();
       }
@@ -123,7 +127,8 @@ export function pilot(canvas,camera,land,refresh,time,woodland){
       portraitLens(39);
     }else normalLens();
     index=(n+spots.length)%spots.length;
-    markPortrait(!!individual?.showcase,spots[index][4]);
+    markPortrait(!!individual?.showcase,slug??(individual?.panorama?
+      (individual.species==='goat'?'herd':'stags'):viewId(index)));
     free=false;at=0;setTour(false);
     if(collection()===animalStops){
       woodland.observe(camera,spots[index][4],individual);name();
@@ -263,18 +268,23 @@ export function pilot(canvas,camera,land,refresh,time,woodland){
   });
   window.addEventListener('keyup',e=>keys.delete(e.code));
   function clearInput(){endDrag();keys.clear();velocity.setScalar(0);}
+  let initialized=false;
+  const params=new URLSearchParams(location.search);
+  const explicitQuality=['auto','0','1','2','3'].includes(params.get('quality'));
+  if(params.has('wide'))el('animalAngle').value='wide';
   const hash=location.hash.slice(1);
   const subject=['waterhole','berries','pursuit','herd','stags','showcase'].includes(hash)?woodland.selectEvent(hash):null;
-  const findView=slug=>slug==='grove'?9:slug==='landing'?8:spots.findIndex(s=>s[4]&&s[4]===slug);
+  const findView=slug=>spots.findIndex((_,i)=>viewId(i)===slug);
   const start=Math.max(0,findView(subject?.species||hash));
   jump(start,subject);
   window.addEventListener('hashchange',()=>{
     const slug=location.hash.slice(1);
     const event=['waterhole','berries','pursuit','herd','stags','showcase'].includes(slug)?woodland.selectEvent(slug):null;
     const slot=slug?findView(event?.species||slug):0;
-    if(slot>=0){if(panel.open)close();jump(slot,event);}
+    if(slot>=0){if(panel.open)close();jump(slot,event,slug);}
   });
   const key=k=>Number(keys.has(k));
+  const flightStart=new V();
   function step(dt){
     if(panel.open)return;
     const p=camera.position;
@@ -289,12 +299,16 @@ export function pilot(canvas,camera,land,refresh,time,woodland){
       posPath.getPoint(at,p);lookPath.getPoint(at,look);
       p.y=Math.max(p.y,land.heightAt(p.x,p.z)+20);camera.lookAt(look);
     }else if(!woodland.focus){
+      // Capture only manual travel. Jumping to a viewpoint must not
+      // register collisions with animals along the way.
+      flightStart.copy(p);
       // Sample the ground and narrow bridge decks even during slow frames.
       const steps=Math.max(1,Math.ceil(dt*60));
       for(let i=0;i<steps;i++)move(dt/steps,p);
     }
     heading=T.MathUtils.euclideanModulo(-camera.rotation.y*180/Math.PI+180,360)-180;
     el('ruler').style.transform='translate3d('+(-heading*2.8).toFixed(2)+'px,0,0)';
+    if(!tour&&!woodland.focus)return flightStart;
   }
   function move(dt,p){
     rotations(dt*1.2*(key('ArrowLeft')-key('ArrowRight')),dt*(key('ArrowUp')-key('ArrowDown')));
@@ -323,12 +337,39 @@ export function pilot(canvas,camera,land,refresh,time,woodland){
       velocity.lerp(target,blend);
     }
     p.x=clamp(p.x,-2250,2250);p.z=clamp(p.z,-2250,2250);
-    let floor=Math.max(land.pondLevelAt(p.x,p.z),land.heightAt(p.x,p.z))+.95;
+    let floor=Math.max(land.pondLevelAt(p.x,p.z),land.heightAt(p.x,p.z))+eyeHeight;
     if(nave<=0)floor=Math.max(floor,6.57+.5*T.MathUtils.smoothstep(21-p.z,0,1.5));
     if(hall<=0)floor=Math.max(floor,52.38+.54*T.MathUtils.smoothstep(-107-p.z,0,1.5));
     if(Math.abs(p.z-53)<4.8&&p.x>-49&&p.x<47&&p.y>4.5)floor=Math.max(floor,7.42-.0005*p.x*p.x);
     p.y=clamp(p.y,overBridge(p,floor),2470);
   }
-  // Exercise both close and landscape render paths before showing the scene.
-  return {step,clearInput,alternate:()=>jump(start===9?0:9),restore:()=>jump(start,subject)};
+  // The renderer switch reloads the document. Hold a free-flight pose only
+  // across that reload. Ordinary reloads and Escape use the named view.
+  function saveView(url){
+    url.searchParams.delete('flight');
+    if(free){
+      url.hash='';
+      url.searchParams.set('flight',[...camera.position.toArray(),camera.rotation.x,camera.rotation.y,camera.fov].join(','));
+    }
+    for(const [key,active] of [['wide',el('animalAngle').value==='wide'],
+      ['above',el(collection()===bridgeStops?'bridgeAngle':'townAngle').value==='above'],
+      ['yard',collection()===townStops&&el('townAngle').value==='yard']]){
+      if(active)url.searchParams.set(key,'');else url.searchParams.delete(key);
+    }
+  }
+  function restore(){
+    jump(start,subject);
+    initialized=true;
+    if(!params.has('flight'))return;
+    const url=new URL(location.href);
+    url.searchParams.delete('flight');
+    try{history.replaceState(history.state,'',url);}catch{}
+    const pose=params.get('flight').split(',').map(Number);
+    if(hash||pose.length!==6||!pose.every(Number.isFinite))return;
+    const [x,y,z,pitch,yaw,angle]=pose;
+    if(Math.abs(x)>2250||Math.abs(z)>2250||y<0||y>2470||Math.abs(pitch)>Math.PI/2||angle<30||angle>90)return;
+    manual();camera.position.set(x,y,z);camera.rotation.set(pitch,yaw,0);
+    fov.value=angle;fov.oninput();
+  }
+  return {step,clearInput,saveView,alternate:()=>jump(start===9?0:9),restore};
 }

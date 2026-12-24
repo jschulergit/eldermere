@@ -10,9 +10,12 @@ const index=(x,z)=>round(x/pitch+1024)+N*round(z/pitch+1024);
 // small scallops give each pond its own footprint and low, sloping shelf.
 function profile(x,z,h,a,b,angle,phase){
   const c=cos(angle),s=sin(angle);
-  function margin(dx,dz){
+  function margin(dx,dz,testing=false){
     const u=(dx*c+dz*s)/a,v=(dz*c-dx*s)/b;
     const w=v-.29*sin(3.8*u+phase)-.24*u*u+.08;
+    // During site tests, skip samples certainly outside the 1.9 m shoulder.
+    // The maximum possible lip is 1.25. Keep a cushion for rounding.
+    if(testing&&u*u+w*w>(1.251+1.901/b)**2)return Infinity;
     const t=Math.atan2(w,u);
     const lip=1+.13*cos(t*3+phase)+.077*sin(5*t-phase)+.043*cos(7*t+phase);
     return (hypot(u,w)-lip)*b;
@@ -38,13 +41,16 @@ function siteFor(pool,nav,land,reserved,placed,roots){
     if(slope>(i<440?.135:.21))continue;
     const scale=max(.55,1-.11*floor(i/220));
     const angle=slope>.019?Math.atan2(-gx,gz)+.6*(rng()-.5):angle0+i*.83;
+    // high-low is nonnegative. Advance the angle RNG first so the next
+    // candidate is identical even when this one cannot improve the score.
+    if(.052*d+(1-scale)*3.8>=score)continue;
     const p=profile(x,z,h,length*scale,max(1.8,width*scale),angle,phase);
     // Reserve the shoulders as well as the water. Grass is allowed here,
     // but the terrain under roots, trails and grazing targets stays intact.
     let high=h,low=h,rootFloor=Infinity,ok=true;
     for(let j=-p.radius;j<=p.radius&&ok;j++)for(let k=-p.radius;k<=p.radius;k++){
       const dx=k*pitch,dz=j*pitch;
-      const m=p.margin(dx,dz);
+      const m=p.margin(dx,dz,true);
       if(m>1.9)continue;
       const X=x+dx,Z=z+dz,cell=nav.cell(X,Z);
       if(land.trailAt(X,Z)>.055||reserved.has(cell)&&m<.85){ok=false;break;}

@@ -36,11 +36,24 @@ import {fields,thickets} from './banks.js';
 import {selectBuffers,setDepthMode,cameraRange} from './precision.js';
 
 const el=id=>document.getElementById(id), canvas=el('island');
-const nextFrame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+const canRender=()=>!document.hidden&&document.hasFocus();
 async function stage(n,message){
   document.querySelector('progress').value=n;
   el('phase').textContent=message;
-  await nextFrame();
+  // Progress paints are optional. A tab can be hidden while its next
+  // animation frame is pending, in which case the browser may never run it.
+  if(!canRender())return;
+  await new Promise(resolve=>{
+    const id=requestAnimationFrame(done);
+    window.addEventListener('blur',done);
+    document.addEventListener('visibilitychange',done);
+    function done(){
+      cancelAnimationFrame(id);
+      window.removeEventListener('blur',done);
+      document.removeEventListener('visibilitychange',done);
+      resolve();
+    }
+  });
 }
 let gpu;
 async function run(){
@@ -57,10 +70,10 @@ async function run(){
     url.searchParams.set('renderer',mode.value);
     url.searchParams.set('vt',budget.value);
     if(el('timings').checked)url.searchParams.set('stats','');else url.searchParams.delete('stats');
-    if(el('quality').value==='3')url.searchParams.set('cinematic','');else url.searchParams.delete('cinematic');
-    if(woodland.showcase)url.hash='showcase';
-    else if(woodland.panorama)url.hash=woodland.focus.species==='goat'?'herd':'stags';
-    else if(woodland.focus)url.hash=woodland.focus.species;
+    const preset=el('quality').value;
+    if(preset==='3')url.searchParams.set('cinematic','');else url.searchParams.delete('cinematic');
+    url.searchParams.set('quality',preset);
+    motion.saveView(url);
     location.assign(url);
   };
   budget.disabled=!gpu;
@@ -74,7 +87,7 @@ async function run(){
   };
   const api=gpu?'WebGPU':(query.has('recovered')||backend==='webgpu'?'WebGL 2 fallback':'WebGL 2');
   const meter=monitor(api,textureStats);
-  const glMeter=gpu?null:glTimers(context,meter.put);
+  const glMeter=gpu?null:glTimers(context,meter);
   const buffers=gpu?{hdr:true,reversed:true,bits:'32F'}:selectBuffers(context);
   const renderer=gpu?{toneMappingExposure:1}:new T.WebGLRenderer({canvas,context,reversedDepthBuffer:buffers.reversed,alpha:false});
   if(!gpu)buffers.reversed=renderer.capabilities.reversedDepthBuffer;
@@ -107,13 +120,13 @@ async function run(){
   scene.fog=new T.FogExp2(0xbcd5e2,.001);
   const light=createLighting(sun,ambient,scene.fog,renderer);
   const skyWait=createSky(scene,light);
-  const land=await landData();
+  const land=await landData(!!gpu);
   await stage(24,'Growing the woodland');
   const ecology=createEcology(land);
   for(const [i,t] of villageTrees().entries())land.trees.push({...t,y:land.heightAt(t.x,t.z),seed:(.13+i*.623)%1});
   thickets(land,ecology);
   streetTrees(towns,land);
-  const trees=createForest(scene,land.trees);
+  const trees=createForest(scene,land.trees,!!gpu);
   const groundWait=terrainMaps();
   await stage(42,'Raising the keep');
   const keep=buildArchitecture(scene,land.heightAt);
@@ -157,7 +170,8 @@ async function run(){
   const maxSide=gpu?gpu.device.limits.maxTextureDimension2D:Math.min(context.getParameter(context.MAX_RENDERBUFFER_SIZE),renderer.capabilities.maxTextureSize);
   const cascaded=gpu?null:cascades(scene,sun,buffers,maxSide);
   const draw=gpu?null:optics(renderer,camera,scene,light,buffers,sun,cascaded.close,land);
-  if(new URLSearchParams(location.search).has('cinematic'))el('quality').value='3';
+  if(query.has('cinematic'))el('quality').value='3';
+  else if(['auto','0','1','2','3'].includes(query.get('quality')))el('quality').value=query.get('quality');
   const auto=()=>el('quality').value==='auto';
   function resize(){
     const w=innerWidth,h=innerHeight;
@@ -204,7 +218,6 @@ async function run(){
   const time=timeControls(refresh);
   const motion=pilot(canvas,camera,land,refresh,time,woodland);
   let rendering,resizePending=false;
-  const canRender=()=>!document.hidden&&document.hasFocus();
   window.addEventListener('resize',()=>{
     if(rendering)resize();
     else resizePending=true;
@@ -214,7 +227,6 @@ async function run(){
   let native;
   if(gpu){
     await stage(81,'Preparing the WebGPU landscape');
-    land.nativeTerrain=true;
     ground.update(camera,3,woodland,0);
     native=await createNative(gpu,{camera,canvas,scene,land,light,sun,ambient,woodland,trees,maps,ecology,meter});
   }
@@ -224,13 +236,13 @@ async function run(){
     const dt=Math.min(.055,elapsed);
     if(el('animate').checked)clock+=dt;
     // Flight follows wall time even below 18 fps. Limit catch-up after long stalls.
-    motion.step(Math.min(.5,elapsed));
+    const flightStart=motion.step(Math.min(.5,elapsed));
     const hour=time.sample();
     const cinematic=quality===3,level=Math.min(quality,2);
     light.update(hour,cinematic);
     ground.update(camera,gpu?3:quality,woodland,dt);
     const {warmth,night}=light;
-    if(!warming)woodland.update(camera,el('animate').checked?dt:0,hour,clock,quality,night,dt);
+    if(!warming)woodland.update(camera,el('animate').checked?dt:0,hour,clock,quality,night,dt,flightStart);
     cameraRange(camera,land,!!woodland.focus);
     camera.updateMatrixWorld();
     const reach=updateFoliage(camera,light,hour,clock,level,dt,cinematic);
@@ -277,17 +289,21 @@ async function run(){
     }
   }
   await stage(86,'Warming the light');
-  if(!gpu){
+  if(!gpu&&canRender()){
     warming=true;
     motion.alternate();
-    if(canRender())frame(performance.now());
+    frame(performance.now());
   }
   await stage(94,'Preparing the grove');
   warming=false;
   motion.restore();
-  if(canRender())frame(performance.now());
+  // Always present the requested view before removing the loading screen.
+  // Focus only gates the recurring loop below.
+  if(resizePending){resize();resizePending=false;}
+  frame(performance.now());
   if(shaderError)return;
   await stage(100,el('place').textContent);
+  globalThis.elderLoaded?.(textureStats().entries.map(t=>t.name));
   time.start();
   const loading=el('loading');loading.style.opacity=0;loading.style.pointerEvents='none';
   setTimeout(()=>loading.remove(),750);

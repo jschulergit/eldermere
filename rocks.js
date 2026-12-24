@@ -145,13 +145,8 @@ function stoneMaterial(maps) {
 // baked AO. Only the optical depth texture sees submerged stones, leaving
 // the actual terrain heights and the flight controller untouched.
 function contacts(land) {
-  const n=land.biomes.image.width;
-  const canvas=document.createElement('canvas');
-  canvas.width=canvas.height=n;
-  const ctx=canvas.getContext('2d');
-  ctx.drawImage(land.biomes.image,0,0);
-  const pixels=ctx.getImageData(0,0,n,n), col=pixels.data;
-  const bottom=land.heightMap.image.data;
+  const n=land.cover.image.width,col=land.biomePixels;
+  const bottom=land.heightMap?.image.data;
   return {
     add(x,z,y,a,b,h,angle){
       if(a<.38) return;
@@ -168,7 +163,7 @@ function contacts(land) {
         const shade=1-.69*Math.exp(-1.07*dist)*min(1,a);
         const ix=k*4+2;
         col[ix]=Math.min(col[ix],Math.max(42,col[ix]*shade));
-        if(bottom[k]<0 && y<h && y+h>-.8) {
+        if(bottom && bottom[k]<0 && y<h && y+h>-.8) {
           const peak=y+h*sqrt(max(0,1-dist));
           const edge=peak-max(0,dist-.78)*(.37+a*.39);
           bottom[k]=max(bottom[k],min(0,edge));
@@ -176,8 +171,8 @@ function contacts(land) {
       }
     },
     commit(){
-      ctx.putImageData(pixels,0,0);
-      land.biomes.image=canvas;
+      if(land.nativeTerrain)return;
+      land.biomes.image.getContext('2d').putImageData(new ImageData(col,n,n),0,0);
       land.biomes.needsUpdate=true;
       land.heightMap.needsUpdate=true;
     }

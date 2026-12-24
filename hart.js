@@ -1,21 +1,18 @@
 // A continuous, muscle-shaped red-deer skin. The bind pose has a forward
 // neck to leave similar room for an alert stag and one lowering to drink.
-const name='hart.bin';
-const raw=typeof document==='undefined'?null:await (await fetch('assets/'+name)).arrayBuffer();
-const count=raw?new Uint32Array(raw,0,2):[0,0];
-const shell=raw?new Float32Array(raw,8,count[0]*3):null;
-const faces=raw?new Uint32Array(raw,8+count[0]*12,count[1]*3):null;
+import {contours} from './coatSources.js';
 const {sin,cos,abs,min,max,exp,hypot,PI}=Math,tau=2*PI;
 const unit=v=>min(1,max(0,v));
 const smooth=v=>{const t=unit(v);return t*t*(3-2*t);};
 const bump=t=>exp(-t*t);
 const mix=(x,y,w)=>x+(y-x)*w;
-export const hasHart=!!shell;
+export const hasHart=()=>!!contours.deer;
 // Share the base linear pigment with the simpler herd skins so a change
 // in mesh detail cannot turn a dark stag into a bright chestnut one.
 export const hartPigment=(buck,young)=>buck?[.126,.073,.048]:young?[.353,.159,.068]:[.231,.122,.065];
 export const hartTint=seed=>[.958,1.06,.804][seed%3];
 export function hart(cfg){
+ const {points:shell,faces}=contours.deer;
  const {young,buck,seed,ears,head,body,neck,jaw,tail,tip,legs,eyes,egg,tube,types,skin,
    weight,pos,rgb,idx,hy,hz}=cfg;
  let seed0=seed>>>0;
@@ -42,7 +39,7 @@ export function hart(cfg){
  }
  const gaussian=(u,v)=>exp(-u*u-v*v);
  const legMap=[[legs[0],legs[1]],[legs[2],legs[3]]];
- for(let i=0;i<count[0];i++){
+ for(let i=0;i<shell.length/3;i++){
    let X=shell[i*3],Y=shell[i*3+1],Z=shell[i*3+2];
    const x=abs(X),h=Y-K,l=Z-J;
    const t=((Y-.92)*.385+(Z-.43)*.679)/.609266;

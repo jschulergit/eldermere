@@ -97,16 +97,20 @@ function ripples(){
 // Every water triangle follows the ground's diagonal. Signed depth is
 // interpolated on that same triangle, so the edge meets the real bank.
 function pondSurface(scene,data,u){
-  const positions=[],depths=[],indices=[];
+  const positions=[],depths=[],indices=[],basins=[],point=new V();
   for(const p of data.ponds){
+    const bounds=new T.Box3();
     for(const k of p.cells){
       const i=depths.length;
       for(const v of [k,k+1,k+2049,k+2050]){
-        positions.push((v%2049-1024)*1.25,p.level,(Math.floor(v/2049)-1024)*1.25);
+        point.set((v%2049-1024)*1.25,p.level,(Math.floor(v/2049)-1024)*1.25);
+        bounds.expandByPoint(point);
+        positions.push(point.x,point.y,point.z);
         depths.push(p.level-(data.h[v]/128-64));
       }
       indices.push(i,i+2,i+1,i+1,i+2,i+3);
     }
+    basins.push({p,bounds,center:new V(p.x,p.level,p.z),distance:0});
   }
   const geo=new T.BufferGeometry();
   geo.setAttribute('position',new T.Float32BufferAttribute(positions,3));
@@ -126,7 +130,7 @@ function pondSurface(scene,data,u){
   const mesh=new T.Mesh(geo,material);
   mesh.name='Upland ponds';mesh.receiveShadow=true;mesh.renderOrder=4;
   scene.add(mesh);
-  return mesh;
+  return {mesh,basins};
 }
 export function water(scene,data,light,buffers){
   const mirror=new T.PerspectiveCamera(), vp=new T.Matrix4(),dir=new V();
@@ -165,14 +169,17 @@ export function water(scene,data,light,buffers){
   const mesh=new T.Mesh(surface,mat);
   mesh.receiveShadow=true;mesh.renderOrder=5;scene.add(mesh);
   const plane=new T.Plane(),clip=new T.Vector4(),q=new T.Vector4();
-  // A single small reflection target follows the nearest visible pond.
-  // Other ponds use sky colour and shadowed shallows, with no extra pass.
-  const poolRT=new T.WebGLRenderTarget(400,240,{type:buffers.color,depthTexture:new T.DepthTexture(400,240,buffers.depth)});
-  const poolVP=new T.Matrix4(),poolCenter=new T.Vector3(),poolBlend={value:0};
-  const ponds=pondSurface(scene,data,{...u,reflection:{value:poolRT.texture},mirrorVP:{value:poolVP},
-    poolCenter:{value:poolCenter},poolBlend});
-  const bounds=new T.Sphere(new V(),10),frustum=new T.Frustum(),projection=new T.Matrix4();
-  let last=null;
+  // Two pond catchments can overlap within the 48 m reflection range.
+  // Keep separate projections so a second pond entering the frame never
+  // takes the mirror away from the first. WebGL allocates targets on use.
+  const pools=Array.from({length:2},()=>({
+    target:new T.WebGLRenderTarget(400,240,{type:buffers.color,depthTexture:new T.DepthTexture(400,240,buffers.depth)}),
+    last:null,area:{value:new T.Vector4(0,0,0,0)},map:{value:null},projection:{value:new T.Matrix4()}
+  }));
+  const {mesh:ponds,basins}=pondSurface(scene,data,{...u,
+    poolA:pools[0].area,poolMapA:pools[0].map,poolVPA:pools[0].projection,
+    poolB:pools[1].area,poolMapB:pools[1].map,poolVPB:pools[1].projection});
+  const frustum=new T.Frustum(),projection=new T.Matrix4();
   const skip=['Ground cover','Wildlife','Small stones','Riparian grass'].map(name=>scene.getObjectByName(name)).filter(Boolean);
   let frame=0;
   function reflectScene(renderer,cam,level,target,transform){
@@ -206,7 +213,7 @@ export function water(scene,data,light,buffers){
       const f=Math.min([620,940,1400][quality]/width,.8);
       rt.setSize(Math.round(width*f),Math.round(height*f));
       const w=Math.min([300,520,780][quality],width);
-      poolRT.setSize(w,Math.max(1,Math.round(height*w/width)));
+      for(const pool of pools)pool.target.setSize(w,Math.max(1,Math.round(height*w/width)));
     },
     update(renderer,cam,t,warmth,quality,force,night,woodland,cinematic){
       if(cinematic)drink(woodland.life.animals,t);
@@ -215,19 +222,36 @@ export function water(scene,data,light,buffers){
       u.clock.value=t;u.gold.value=warmth;
       const interval=[3,2,1][quality];
       if(++frame%interval===0||force||frame===1)reflectScene(renderer,cam,0,rt,vp);
-      let chosen=null,best=48*48;
+      let first=null,second=null;
       frustum.setFromProjectionMatrix(projection.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse),cam.coordinateSystem,buffers.reversed);
-      for(const p of data.ponds){
-        bounds.center.set(p.x,p.level,p.z);
-        const d=bounds.center.distanceToSquared(cam.position);
-        if(d<best&&cam.position.y>p.level&&frustum.intersectsSphere(bounds)){chosen=p;best=d;}
+      for(const basin of basins){
+        const d=basin.center.distanceToSquared(cam.position);
+        if(d>=48*48||cam.position.y<=basin.p.level||!frustum.intersectsBox(basin.bounds))continue;
+        basin.distance=d;
+        if(!first||d<first.distance){second=first;first=basin;}
+        else if(!second||d<second.distance)second=basin;
       }
-      poolBlend.value=chosen?1-T.MathUtils.smoothstep(Math.sqrt(best),26,48):0;
-      if(chosen&&(chosen!==last||force||(frame+1)%interval===0)){
-        poolCenter.set(chosen.x,chosen.level,chosen.z);
-        reflectScene(renderer,cam,chosen.level,poolRT,poolVP);
+      // Retain a visible pond's slot across distance ties and camera turns.
+      if((first&&first===pools[1].last)||(second&&second===pools[0].last)){
+        const saved=first;first=second;second=saved;
       }
-      last=chosen;
+      for(let i=0;i<2;i++){
+        const pool=pools[i],basin=i?second:first;
+        if(!basin){pool.area.value.w=0;pool.last=null;continue;}
+        const {x,z,level}=basin.p;
+        pool.area.value.set(x,level,z,1-T.MathUtils.smoothstep(Math.sqrt(basin.distance),26,48));
+        if(i&&first?.p.level===level){
+          pool.map.value=pools[0].map.value;
+          pool.projection.value.copy(pools[0].projection.value);
+          pool.last=null;
+          continue;
+        }
+        if(basin!==pool.last||force||(frame+1)%interval===0){
+          reflectScene(renderer,cam,level,pool.target,pool.projection.value);
+          pool.map.value=pool.target.texture;
+        }
+        pool.last=basin;
+      }
     }
   };
 }
@@ -253,10 +277,16 @@ vec2 rings(vec3 p){
 const pondLib=drinkWaves+`
 varying float depthToBed;
 varying vec3 waterP;
-uniform sampler2D waves,reflection;
-uniform vec3 sun,moon,poolCenter;
-uniform float clock,gold,night,poolBlend;
-uniform mat4 mirrorVP;
+uniform sampler2D waves,poolMapA,poolMapB;
+uniform vec3 sun,moon;
+uniform float clock,gold,night;
+uniform vec4 poolA,poolB;
+uniform mat4 poolVPA,poolVPB;
+vec3 pondReflection(sampler2D imageMap,mat4 transform,vec2 slope){
+  vec4 proj=transform*vec4(waterP,1.);
+  vec2 uv=.5+.5*proj.xy/proj.w+slope*vec2(.018,.033);
+  return texture2D(imageMap,clamp(uv,.001,.999)).rgb;
+}
 `;
 const pondColor=`
  if(depthToBed<=0.) discard;
@@ -276,11 +306,10 @@ const pondColor=`
  vec3 sky=mix(vec3(.41,.62,.79),vec3(.096,.263,.44),viewDir.y);
  sky=mix(sky,vec3(.091,.155,.077),.79*smoothstep(.44,.99,grazing));
  vec3 env=sky*mix(vec3(1.),vec3(1.19,.79,.54),gold)*mix(vec3(1.),vec3(.04,.072,.144),night);
- if(poolBlend>0.&&distance(waterP,poolCenter)<12.){
-   vec4 proj=mirrorVP*vec4(waterP,1.);
-   vec2 uv=.5+.5*proj.xy/proj.w+ripple*vec2(.018,.033);
-   vec3 mirrored=texture2D(reflection,clamp(uv,.001,.999)).rgb;
-   env=mix(env,mirrored,poolBlend);
+ if(poolA.w>0.&&distance(waterP,poolA.xyz)<12.){
+   env=mix(env,pondReflection(poolMapA,poolVPA,ripple),poolA.w);
+ }else if(poolB.w>0.&&distance(waterP,poolB.xyz)<12.){
+   env=mix(env,pondReflection(poolMapB,poolVPB,ripple),poolB.w);
  }
  float spec=clamp(dot(N,normalize(viewDir+sun)),0.,1.);
  float glow=clamp(dot(N,normalize(viewDir+moon)),0.,1.);

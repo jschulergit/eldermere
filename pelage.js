@@ -1,72 +1,4 @@
-import * as T from 'three';
-import {pendingTexture} from './textures.js';
-import {lightField} from './lamps.js';
-
-// A 4096² field of directional guard hairs, brushed over a second finer
-// undercoat. Coordinates live on the bind pose and travel with the skin.
-// Rendering capabilities become available after the modules have loaded.
-const map=pendingTexture('pelage.jpg',{flipY:true,anisotropy:6});
-export const groomed=new T.MeshStandardMaterial({vertexColors:true,roughness:.79,side:T.DoubleSide});
-groomed.userData.fibreField=map;
-groomed.onBeforeCompile=s=>{
-  s.uniforms.fibreField={value:map};
-  s.vertexShader='attribute vec4 pelage; varying vec4 fleece;\n'+s.vertexShader.replace(
-    '#include <begin_vertex>','#include <begin_vertex>\n fleece=pelage;');
-  s.fragmentShader='varying vec4 fleece; uniform sampler2D fibreField;\n'+s.fragmentShader
-    .replace('#include <color_fragment>',`
-    #include <color_fragment>
-    // Material zones are authored per island of the model.
-    float zone=fleece.z;
-    bool wet=zone>.5&&zone<1.5;
-    bool ear=zone>1.5&&zone<2.5;
-    bool horn=zone>2.5&&zone<3.5;
-    bool hair=zone<.5||ear||zone>4.5;
-    float grain=texture2D(fibreField,fleece.xy).r-.505;
-    grain+=.62*(texture2D(fibreField,fleece.yx*.417+fleece.xy*vec2(1.79,.18)).r-.505);
-    diffuseColor.rgb*=max(.4,1.+grain*(hair?1.53:horn?1.22:.22));
-    `)
-    .replace('#include <roughnessmap_fragment>',`
-    #include <roughnessmap_fragment>
-    roughnessFactor=wet?.132:zone>3.5&&zone<4.5?.48:horn?.63:clamp(.765-grain*.44,.52,.95);
-    `)
-    .replace('#include <normal_fragment_maps>',`
-    #include <normal_fragment_maps>
-    // Surface gradient over the skinned position. The mip chain attenuates
-    // individual fibres before they shrink to sub-pixel features.
-    vec3 dx=dFdx(-vViewPosition), dy=dFdy(-vViewPosition);
-    vec3 a1=cross(dy,normal), a2=cross(normal,dx);
-    float area=dot(dx,a1);
-    float amplitude=horn?.0014:hair?.00054:.000075;
-    vec3 grad=sign(area)*(dFdx(grain)*a1+dFdy(grain)*a2);
-    normal=normalize(normal*max(1e-9,abs(area))-amplitude*grad);
-    if(zone>4.5 && !gl_FrontFacing)normal=-normal;
-    `)
-    .replace('#include <opaque_fragment>',`
-    vec3 coatView=normalize(vViewPosition);
-    float rim=1.-max(0.,dot(coatView,normal));
-    // Face-on fibres share their undercoat's response so that short tufts
-    // read as a directional layer. Only the silhouette gets a bright rim.
-    if(hair)outgoingLight*=vec3(.865,.868,.891);
-    #if NUM_DIR_LIGHTS > 0
-      vec3 coatSun=directionalLights[0].direction;
-      vec3 key=directionalLights[0].color;
-      float through=max(0.,-dot(coatSun,coatView));
-      if(ear)outgoingLight+=vec3(.28,.048,.016)*key*(.34+.66*through)*max(0.,-dot(coatSun,normal));
-      if(hair){
-        float scatter=.039+.42*pow(through,2.)+.173*max(0.,dot(coatSun,normal));
-        vec3 guard=sqrt(diffuseColor.rgb+vec3(.068,.044,.024));
-        outgoingLight+=key*scatter*pow(rim,2.66)*guard*(zone>4.5?.91+.45*grain:.81+grain);
-      }
-      if(wet){
-        vec3 reflectDir=reflect(-coatView,normal)*mat3(viewMatrix);
-        float sky=smoothstep(.08,.32,reflectDir.y);
-        outgoingLight+=key*vec3(.041,.062,.085)*(.23+rim*rim*1.3)*sky;
-        outgoingLight+=key*vec3(.135,.111,.075)*pow(rim,4.)*(.22+through);
-      }
-    #endif
-    #include <opaque_fragment>`);
-};
-lightField(groomed);
+import * as T from './lib/three.core.min.js';
 
 // Author a coat flow map per animal. Short-billed fibres on the snout,
 // longer raised tufts below the jaw, shoulders, belly and tail. Each
@@ -115,7 +47,7 @@ export function groom(geo,config){
     }else if(throat>0){
       u-=(.9*z+.014*sin(z*13))*throat;v+=.31*y*throat;
     }else if(zone===2){u=x+.2*z;v=y;}
-    coat.set([u*res,v*res,zone,throat],i*4);
+    coat[i*4]=u*res;coat[i*4+1]=v*res;coat[i*4+2]=zone;coat[i*4+3]=throat;
   }
   for(let k=0;k<idx.length;k+=3){
     const i=idx[k]*3,j=idx[k+1]*3,l=idx[k+2]*3;
@@ -129,6 +61,7 @@ export function groom(geo,config){
     }
     areas[k/3]=total;
   }
+  const ids=new Uint16Array(4),ws=new Float64Array(4);
   let cursor=n,tri=0;
   for(let g=0;g<budget;g++){
     const sample=(g+rand())*total/budget;
@@ -167,15 +100,17 @@ export function groom(geo,config){
     const wide=width/max(.0001,hypot(tx,ty,tz)),shade=deer?.84+rand()*.31:.66+rand()*.65;
     const sunTip=deer?.13:boar?.37:brush?.49:.25;
     // Barycentric bone weights prevent a hair from swimming across a joint.
-    const ids=[],ws=[];
+    let used=0;
     for(let q=0;q<3;q++){
       const vertex=q===0?i:q===1?j:l,alpha=q===0?u:q===1?v:w;
       for(let h=0;h<4;h++){
         const wt=alpha*weights[4*vertex+h];
         if(!wt)continue;
-        const id=skin[4*vertex+h],at=ids.indexOf(id);
-        if(at>=0)ws[at]+=wt;
-        else if(ids.length<4){ids.push(id);ws.push(wt);}
+        const id=skin[4*vertex+h];
+        let at=0;
+        while(at<used&&ids[at]!==id)at++;
+        if(at<used)ws[at]+=wt;
+        else if(used<4){ids[used]=id;ws[used++]=wt;}
         else ws[0]+=wt;
       }
     }
@@ -185,7 +120,7 @@ export function groom(geo,config){
       positions[r]=X+tx*s+fx*p+nx*rootShift;positions[r+1]=Y+ty*s+fy*p+ny*rootShift;positions[r+2]=Z+tz*s+fz*p+nz*rootShift;
       normals[r]=nx;normals[r+1]=ny;normals[r+2]=nz;
       for(let b=0;b<3;b++)color[r+b]=(.96+sunTip*p)*shade*(color[3*i+b]*u+color[3*j+b]*v+color[3*l+b]*w);
-      for(let b=0;b<ids.length;b++){skin[o+b]=ids[b];weights[o+b]=ws[b];}
+      for(let b=0;b<used;b++){skin[o+b]=ids[b];weights[o+b]=ws[b];}
       coat[o]=coat[4*i]*u+coat[4*j]*v+coat[4*l]*w+Math.sign(s)*width*res;
       coat[o+1]=coat[4*i+1]*u+coat[4*j+1]*v+coat[4*l+1]*w+len*p*res;
       coat[o+2]=5;

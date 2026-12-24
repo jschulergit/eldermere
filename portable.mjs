@@ -20,6 +20,43 @@ const docs=['Guide.md','Showcase.md','lib/LICENSE','tools/README.md','assets-ktx
 if(fs.existsSync(path.join(root,'Renderer.md')))docs.push('Renderer.md');
 const notes=docs.map(d=>'<script type="text/plain" data-file="'+d+'">\n'+read(d).replace(/<\/script/gi,'<\\/script')+'\n</script>').join('\n');
 const js={};
+// On file: a module worker may be unable to fetch even a Blob created
+// by its parent. Start a classic worker and create the module URLs inside
+// its own origin. Keep the first transferred message until import finishes.
+function bootWorker(entry,sources){
+  const compiled=new Map();
+  function compile(key){
+    if(key==='three')key='elder/lib/three.module.min.js';
+    if(compiled.has(key))return compiled.get(key);
+    const source=sources[key].replace(/(\bfrom\s*|\bimport\s*)(['"])(three|elder\/[\w./-]+\.js)\2/g,
+      (_,prefix,quote,name)=>prefix+JSON.stringify(compile(name)));
+    const url=URL.createObjectURL(new Blob([source],{type:'text/javascript'}));
+    compiled.set(key,url);
+    return url;
+  }
+  const waiting=[];
+  self.onmessage=e=>waiting.push(e);
+  import(compile(entry)).then(()=>{
+    for(const url of compiled.values())URL.revokeObjectURL(url);
+    for(const e of waiting)self.onmessage(e);
+  }).catch(error=>setTimeout(()=>{throw error;},0));
+}
+function installWorkers(sources,boot){
+  const entries=new Map();
+  for(const entry in sources)if(entry.endsWith('Worker.js')){
+    const subset={};
+    function visit(key){
+      if(key==='three')key='elder/lib/three.module.min.js';
+      if(key in subset)return;
+      subset[key]=sources[key];
+      for(const m of sources[key].matchAll(/(?:\bfrom\s*|\bimport\s*)(['"])(three|elder\/[\w./-]+\.js)\1/g))visit(m[2]);
+    }
+    visit(entry);
+    const script='('+boot.toString()+')('+JSON.stringify(entry)+','+JSON.stringify(subset)+')';
+    entries.set(entry.slice(6),URL.createObjectURL(new Blob([script],{type:'text/javascript'})));
+  }
+  return entries;
+}
 for(const name of [...app,...lib]){
   const dir=path.posix.dirname(name);
   // Preserve ES modules and named exports. Blob modules cannot resolve relative
@@ -80,14 +117,38 @@ try{
     item.remove();
     return url;
   };
+  // Decoder files and deferred timber survive warm-up for a later visit.
+  globalThis.elderRelease=path=>{
+    const entry=resources.get(path);
+    if(!entry)return;
+    if(typeof entry==='string')URL.revokeObjectURL(entry);
+    else entry.remove();
+    resources.delete(path);
+  };
+  globalThis.elderLoaded=names=>{
+    for(const name of names){
+      if(name.startsWith('understory/'))continue;
+      elderRelease('assets/'+name);
+      elderRelease('assets-ktx/'+name+'.ktx2');
+    }
+    for(const path of resources.keys()){
+      if(path.endsWith('.bin')&&!path.startsWith('assets/understory/'))elderRelease(path);
+    }
+    for(const path of ['assets/cover.png','assets/lanes.png','assets/biomes.png','assets-ktx/earth/height.png'])elderRelease(path);
+    delete globalThis.elderLoaded;
+  };
+  const chart=document.querySelector('img[data-embedded="assets/chart.jpg"]');
+  chart?.addEventListener('load',()=>elderRelease('assets/chart.jpg'),{once:true});
   for(const image of document.querySelectorAll('img[data-embedded]'))image.src=elderAsset(image.dataset.embedded);
   const sourceTag=document.getElementById('sources');
-  const imports={};
-  for(const [key,source] of Object.entries(JSON.parse(sourceTag.textContent))){
+  const imports={},sources=JSON.parse(sourceTag.textContent);
+  for(const [key,source] of Object.entries(sources)){
     imports[key]=URL.createObjectURL(new Blob([source],{type:'text/javascript'}));
   }
   sourceTag.remove();
   imports.three=imports['elder/lib/three.module.min.js'];
+  const entries=(${installWorkers.toString()})(sources,${bootWorker.toString()});
+  globalThis.elderWorker=name=>entries.get(name);
   const map=document.createElement('script');
   map.type='importmap';map.textContent=JSON.stringify({imports});document.head.append(map);
   const start=document.createElement('script');

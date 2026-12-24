@@ -1,8 +1,46 @@
-// Metres. Only a close, low free-flight camera is a disturbance. The
-// observer follows without becoming a threat or changing an animal's plans.
-const trigger=2.54,standOff=3.08,awareness=10;
+// Metres. The viewer extends straight down to the flight floor, with
+// no horizontal padding. Even a rabbit can be bumped at ground level.
+export const eyeHeight=.95;
+const standOff=3.08,awareness=10;
 const {sin,cos,sqrt,hypot,max,min,atan2,abs}=Math;
 const level=(a,eye)=>eye&&abs(eye.y-a.y-a.spec.body)<3.1;
+
+// One box per animal, in its own forward (+Z) frame. Exclude tails and
+// antlers. Columns are half width, back, front and standing/rest/feeding tops.
+const boxes={
+  deer:    [.25,-.76,1.24,1.68,1.06,1.17],
+  goat:    [.24,-.52, .91,1.22, .88, .81],
+  boar:    [.28,-.61,1.06,1.04,1.01, .96],
+  fox:     [.16,-.35, .65, .54, .43, .42],
+  rabbit:  [.13,-.23, .32, .34, .26, .27],
+  squirrel:[.08,-.13, .20, .18, .16, .16]
+};
+
+// Clip this frame's flight segment to the box so fast flight can't skip
+// small animals. A camera cut has no incoming segment. Return the last
+// contact point so a fly-through still produces a short, outward escape.
+export function viewerContact(a,eye,from=eye,floor){
+  const x=eye.x-a.x,z=eye.z-a.z,px=from.x-a.x,pz=from.z-a.z;
+  const k=a.scale,[width,back,front,standing,rest,feeding]=boxes[a.species];
+  const reach=(front+width)*k;
+  if(min(px,x)>reach||max(px,x)<-reach||min(pz,z)>reach||max(pz,z)<-reach)return null;
+  let enter=0,exit=1;
+  function clip(start,end,low,high){
+    const delta=end-start;
+    if(delta===0)return start>=low&&start<=high;
+    const t0=(low-start)/delta,t1=(high-start)/delta;
+    enter=max(enter,min(t0,t1));exit=min(exit,max(t0,t1));
+    return enter<=exit;
+  }
+  const c=cos(a.yaw),s=sin(a.yaw);
+  if(!clip(px*c-pz*s,x*c-z*s,-width*k,width*k)||
+     !clip(px*s+pz*c,x*s+z*c,back*k,front*k))return null;
+  const grazing=a.state==='graze'||a.state==='drink'||a.state==='forage';
+  const height=a.state==='rest'?rest:grazing?feeding:standing;
+  const base=floor?floor(a.x,a.z)+a.climb+.007:a.y;
+  if(!clip(from.y,eye.y,base,base+height*k+eyeHeight))return null;
+  return exit===1?eye:{x:from.x+(x-px)*exit,z:from.z+(z-pz)*exit};
+}
 
 // Test the actual swept segment. An endpoint alone cannot tell whether
 // the path to it passes through the viewer on its way to the far side.
@@ -61,30 +99,25 @@ function escapePoint(nav,a,eye){
   return best;
 }
 
-export function viewerResponse(nav,a,eye,now,stop,stats){
-  if(!level(a,eye)){
-    if(a.retreat){a.retreat=false;stop(a,'alert',2);}
-    return false;
-  }
-  const d=hypot(a.x-eye.x,a.z-eye.z);
+export function viewerResponse(nav,a,eye,now,stop,stats,from,floor){
+  // Keep the original escape point. Following at close range must not
+  // push it farther away each frame.
   if(a.retreat){
-    if(d>=standOff-.002||a.state!=='flee'){
-      stop(a,'alert',3.4);a.retreat=false;
-    }else if(!blockedStep(a,eye)&&a.index<a.path.length){
-      const p=a.path[a.index];
-      if(abs(hypot(p.x-eye.x,p.z-eye.z)-standOff)<.055)return true;
-    }
+    if(level(a,eye)&&hypot(a.x-eye.x,a.z-eye.z)<standOff-.002&&
+       a.state==='flee'&&a.index<a.path.length&&!blockedStep(a,eye))return true;
+    stop(a,'alert',3.4);a.retreat=false;
   }
-  if(d<trigger||a.retreat){
+  const contact=viewerContact(a,eye,from,floor);
+  if(contact){
     if(a.climb>.01){a.duration=max(a.duration,2);return true;}
     a.quarry=null;a.panic=0;a.cool=now+4;
     if(now<a.trappedUntil)return true;
-    const p=escapePoint(nav,a,eye);
+    const p=escapePoint(nav,a,contact);
     if(!p){
       stop(a,'alert',1);a.trappedUntil=now+.25;a.retreat=false;
       return true;
     }
-    if(!a.retreat){stats.startles++;a.speed=0;}
+    stats.startles++;a.speed=0;
     a.retreat=true;a.food=null;a.state='flee';a.duration=Infinity;a.elapsed=0;
     a.path=[p];a.index=0;a.goal={dest:p,action:'alert',seconds:4.5};
     return true;

@@ -114,9 +114,11 @@ struct DrawArgs {
 @group(2) @binding(0) var<storage,read> ranges:array<u32>;
 @group(2) @binding(1) var<storage,read_write> leaves:array<Leaf>;
 @group(2) @binding(2) var<storage,read_write> shadows:array<Leaf>;
-@group(2) @binding(3) var<storage,read_write> draws:array<DrawArgs,4>;
+@group(2) @binding(3) var<storage,read_write> draws:array<DrawArgs,6>;
 @group(2) @binding(4) var<storage,read_write> middle:array<Leaf>;
 @group(2) @binding(5) var<storage,read_write> horizon:array<Leaf>;
+@group(2) @binding(6) var<storage,read_write> mirrored:array<Leaf>;
+@group(2) @binding(7) var<storage,read_write> pondLeaves:array<Leaf>;
 
 fn box(l:u32,cell:vec2u)->u32{
   let offsets=array(0u,65536u,81920u,86016u,87040u,87296u);
@@ -147,11 +149,11 @@ fn stitch(l:u32,cell:vec2i)->u32{
   }
   return stride;
 }
-fn inView(vp:mat4x4f,center:vec3f,halfSize:vec3f)->bool{
+fn inView(vp:mat4x4f,center:vec3f,halfSize:vec3f,scale:f32)->bool{
   let projected=vp*vec4f(center,1.);
   let span=abs(vp[0])*halfSize.x+abs(vp[1])*halfSize.y+abs(vp[2])*halfSize.z;
-  return all(abs(projected.xy)<=vec2f(projected.w+span.w)+span.xy)
-      && projected.z>=-span.z && projected.z<=projected.w+span.w;
+  return all(abs(projected.xy)*scale<=vec2f(projected.w+span.w)+span.xy)
+      && projected.z>=-span.z && projected.z-span.z<=projected.w+span.w;
 }
 @compute @workgroup_size(64)
 fn selectLand(@builtin(global_invocation_id) id:vec3u){
@@ -173,10 +175,20 @@ fn selectLand(@builtin(global_invocation_id) id:vec3u){
   let xz=(vec2f(cell)+.5)*width-1280.;
   let center=vec3f(xz.x,.5*(low+high),xz.y);
   let halfSize=vec3f(width*.5,.5*(high-low)+.32,width*.5);
-  let reflected=vec3f(center.x,g.moon.w*2.-center.y,center.z);
-  let pad=vec3f(.08*distance(g.eye.xyz,reflected));
-  let mirror=g.moon.w>=0.&&high>=g.moon.w&&inView(g.vp,reflected,halfSize+pad);
-  let visible=mirror||(inView(g.vp,center,halfSize)&&!occluded(center,length(halfSize)));
+  let reflected=vec3f(center.x,-center.y,center.z);
+  // The mirror overscans both axes. Retain the old, wider guard around
+  // reflected bounds solely for main-view Hi-Z eligibility at the edges.
+  let mirror=g.moon.w>=0.&&inView(g.vp,reflected,halfSize,.90);
+  var pool=false;
+  for(var j=0;j<2;j++){
+    let level=g.ponds[j];
+    if(level>0.&&high+.32>=level-.012&&inView(g.vp,reflected+vec3f(0.,2.*level,0.),halfSize,.90)){
+      pool=true;break;
+    }
+  }
+  let guard=vec3f(.08*distance(g.eye.xyz,reflected));
+  let overlap=mirror||pool||(g.moon.w>=0.&&inView(g.vp,reflected,halfSize+guard,1.));
+  let visible=inView(g.vp,center,halfSize,1.)&&(overlap||!occluded(center,length(halfSize)));
   let a=g.shadowVP*vec4f(center,1.);
   let b=g.midVP*vec4f(center,1.);
   let c=g.farVP*vec4f(center,1.);
@@ -186,11 +198,13 @@ fn selectLand(@builtin(global_invocation_id) id:vec3u){
     (length(a.xy)+radius*g.wind.w>.52||abs(a.z-.5)>.40);
   let far=length(c.xy)<1.+radius*g.cascade.y&&
     (length(b.xy)+radius*g.cascade.x>.49||abs(b.z-.5)>.40);
-  if(!visible&&!close&&!mid&&!far){return;}
+  if(!visible&&!mirror&&!pool&&!close&&!mid&&!far){return;}
   let seams=stitch(l,t+vec2i(0,-1))|(stitch(l,t+vec2i(0,1))<<8u)|
             (stitch(l,t+vec2i(-1,0))<<16u)|(stitch(l,t+vec2i(1,0))<<24u);
   let leaf=Leaf(xz-.5*width,width/32.,seams);
   if(visible){leaves[atomicAdd(&draws[0].count,1u)]=leaf;}
+  if(mirror){mirrored[atomicAdd(&draws[4].count,1u)]=leaf;}
+  if(pool){pondLeaves[atomicAdd(&draws[5].count,1u)]=leaf;}
   if(close){shadows[atomicAdd(&draws[1].count,1u)]=leaf;}
   if(mid){middle[atomicAdd(&draws[2].count,1u)]=leaf;}
   if(far){horizon[atomicAdd(&draws[3].count,1u)]=leaf;}

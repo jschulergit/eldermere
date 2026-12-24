@@ -1,5 +1,5 @@
 import {eveningWGSL} from './gpuSky.js';
-import {gpuWaves,waterWGSL} from './gpuWater.js';
+import {gpuWaves,waterWGSL,waterSurfaceWGSL} from './gpuWater.js';
 import {code,bind,gpuImage} from './gpuShared.js';
 
 const fullscreen=`
@@ -15,12 +15,14 @@ const lighting=code+fullscreen+`
 @group(1) @binding(2) var clouds:texture_2d<f32>;
 @group(1) @binding(3) var lunar:texture_2d<f32>;
 @group(1) @binding(4) var repeatS:sampler;
-struct Water { pools:array<vec4f,16>, drops:array<vec4f,8>, cells:array<vec4u,32>, solar:vec4f }
+${waterSurfaceWGSL}
 @group(1) @binding(5) var<uniform> water:Water;
 @group(1) @binding(6) var waterClamp:sampler;
 @group(1) @binding(7) var shoreMirror:texture_2d<f32>;
 @group(1) @binding(8) var coastSurvey:texture_2d<f32>;
 @group(1) @binding(9) var waves:texture_2d<f32>;
+@group(1) @binding(11) var pondMirror:texture_2d<f32>;
+@group(1) @binding(12) var secondPondMirror:texture_2d<f32>;
 ${eveningWGSL}
 fn skyRadiance(d:vec3f)->vec3f{
   if(g.sun.w>=1.){return starlight(d);}
@@ -58,33 +60,39 @@ fn posAt(p:vec2i)->vec3f{
   let point=g.invVP*vec4f(ndc,textureLoad(depth,p,0),1.);
   return point.xyz/max(.000001,point.w);
 }
-// The reflected scene is rendered with vertically inverted clip space.
-// At the water plane the original pixel and its reflection share NDC x.
-fn planarReflection(point:vec3f,slope:vec2f,fallback:vec3f)->vec3f{
-  if(abs(point.y-g.moon.w)>.03){return fallback;}
-  let delta=point-g.eye.xyz;
-  let distanceToPlane=length(delta);
-  let q=g.vp*vec4f(point,1.);
-  let screen=q.xy/q.w*.5+.5;
-  let offset=select(vec2f(.101,-.228)*(.58+.40*exp(-.004*distanceToPlane)),vec2f(.144,-.25),point.y>.05);
-  let lookup=(screen-.5+offset*slope)*.9+.5;
-  var reflected=textureSampleLevel(shoreMirror,waterClamp,lookup,0.);
+fn mirrorColour(image:texture_2d<f32>,lookup:vec2f,distanceToPlane:f32)->vec4f{
+  var reflected=textureSampleLevel(image,waterClamp,lookup,0.);
   // Integrate a small vertical footprint across ripples so the skyline
   // breaks into soft ribbons instead of single-pixel sparkles.
   if(g.sky.w>.5){
-    let footprint=vec2f(.47,1.05+1.9*smoothstep(8.,78.,distanceToPlane))/vec2f(textureDimensions(shoreMirror));
-    let a=textureSampleLevel(shoreMirror,waterClamp,lookup+footprint,0.);
-    let b=textureSampleLevel(shoreMirror,waterClamp,lookup-footprint,0.);
+    let footprint=vec2f(.47,1.05+1.9*smoothstep(8.,78.,distanceToPlane))/vec2f(textureDimensions(image));
+    let a=textureSampleLevel(image,waterClamp,lookup+footprint,0.);
+    let b=textureSampleLevel(image,waterClamp,lookup-footprint,0.);
     if(g.sky.w>1.5){
       // Fill the gap between the outer taps so subpixel windows do not
       // switch on and off as ripples carry them through the footprint.
-      let c=textureSampleLevel(shoreMirror,waterClamp,lookup+.5*footprint,0.);
-      let e=textureSampleLevel(shoreMirror,waterClamp,lookup-.5*footprint,0.);
+      let c=textureSampleLevel(image,waterClamp,lookup+.5*footprint,0.);
+      let e=textureSampleLevel(image,waterClamp,lookup-.5*footprint,0.);
       reflected=.32*reflected+.14*(a+b)+.2*(c+e);
     }else{
       reflected=.46*reflected+.27*(a+b);
     }
   }
+  return reflected;
+}
+// The reflected scene is rendered with vertically inverted clip space.
+// The river and elevated pond use the same overscan and different images.
+fn planarReflection(point:vec3f,slope:vec2f,slot:i32)->vec3f{
+  let delta=point-g.eye.xyz;
+  let distanceToPlane=length(delta);
+  let q=g.vp*vec4f(point,1.);
+  let screen=q.xy/q.w*.5+.5;
+  let offset=select(vec2f(.101,-.228)*(.58+.40*exp(-.004*distanceToPlane)),vec2f(.144,-.25),slot>0);
+  let lookup=(screen-.5+offset*slope)*.9+.5;
+  var reflected:vec4f;
+  if(slot==2){reflected=mirrorColour(secondPondMirror,lookup,distanceToPlane);}
+  else if(slot==1){reflected=mirrorColour(pondMirror,lookup,distanceToPlane);}
+  else{reflected=mirrorColour(shoreMirror,lookup,distanceToPlane);}
   let normal=normalize(vec3f(slope.x,1.,slope.y));
   let sky=skyRadiance(reflect(normalize(delta),normal));
   let behind=reflected.rgb+sky*(1.-saturate(reflected.a));
@@ -111,26 +119,12 @@ ${waterWGSL}
   let sky=textureLoad(depth,p,0)==0.;
   let source=textureLoad(sceneColour,p,0).rgb;
   if(d.y<-.00001){
-    var level=0.;
-    for(var j=0;j<16;j++){
-      let b=water.pools[j];
-      if(b.w==0.){break;}
-      if(g.eye.y>b.y&&world.y<b.y){
-        let hit=g.eye.xz+d.xz*((b.y-g.eye.y)/d.y);
-        // Each pond occupies only its own wet survey cells. A hillside
-        // dropping away behind the bank must not become a second pond.
-        let cell=vec2i(floor(hit*.8))-vec2i(b.xz);
-        if(all(cell>=vec2i(0))&&all(cell<vec2i(16))){
-          let bit=cell.x+16*cell.y;
-          let row=water.cells[2*j+(bit>>7u)][(bit>>5u)&3];
-          if((row&(1u<<u32(bit&31)))!=0u){level=max(level,b.y);}
-        }
-      }
-    }
+    let surface=waterSurface(world,d);
+    let level=surface.level;
     if(world.y<level&&g.eye.y>level){
       let point=g.eye.xyz+d*((level-g.eye.y)/d.y);
       let depthBelow=bedDepth(point);
-      return vec4f(liquid(point,d,source,depthBelow),-1.);
+      return vec4f(liquid(point,d,source,depthBelow,surface.slot),-1.);
     }
   }
   if(sky){let overlay=textureLoad(sceneColour,p,0);return vec4f(skyRadiance(d)*(1.-overlay.a)+overlay.rgb,0.);}
@@ -287,7 +281,7 @@ var<workgroup> values:array<f32,256>;
   }
 }
 `;
-export function postProcess(device,globals,images,scene,format,survey){
+export function postProcess(device,globals,images,scene,format,survey,effects){
   const waves=gpuWaves(device).createView();
   const env=scene.children.find(x=>x.material?.uniforms?.clouds).material.uniforms;
   const linear=device.createSampler({magFilter:'linear',minFilter:'linear'});
@@ -310,13 +304,13 @@ export function postProcess(device,globals,images,scene,format,survey){
     return {pipe,inputs:resources=>bind(device,layout,resources)};
   }
 
-  const atmosphere=pipeline('Aerial perspective, contact and water',lighting,['float','depth','float','float','sampler','uniform','sampler','float','float','float','float']);
+  const atmosphere=pipeline('Aerial perspective, contact and water',lighting,['float','depth','float','float','sampler','uniform','sampler','float','float','float','float','float','float']);
   const history=pipeline('Reproject motion and clamp history',blend,['float','depth','float','float','sampler']);
   const adapt=pipeline('Exposure adaptation',meter,['float','storage'],null);
   const film=pipeline('Focus and output transfer',display,['float','sampler','read-only-storage'],format);
-  let targets=[],illumination,resolve,finish,expose;
+  let targets=[],views,illumination,resolve,finish,expose,bindWater;
   const drops=[],next=new WeakMap();
-  function update({camera,land,woodland,clock,light}){
+  function update({camera,land,woodland,clock,light,pondViews}){
     pools.fill(0);light.solar.toArray(pools,224);
     basins??=land.ponds.map(p=>{
       const x=Math.min(...p.cells.map(k=>k%2049)),z=Math.min(...p.cells.map(k=>Math.floor(k/2049)));
@@ -341,7 +335,10 @@ export function postProcess(device,globals,images,scene,format,survey){
     for(const basin of basins){
       const {p,x,z,bits}=basin;
       if(basin.dist>650**2)break;
-      pools.set([x,p.level,z,1],i);masks.set(bits,i*2);
+      // Store the actual pond identity with its wet-cell mask. Matching by
+      // elevation alone can accidentally reflect a different body of water.
+      const slot=p===pondViews[0].pond?1:p===pondViews[1].pond?2:0;
+      pools.set([x,p.level,z,1+slot],i);masks.set(bits,i*2);
       i+=4;if(i>=64)break;
     }
     for(const a of woodland.life.animals){
@@ -353,23 +350,38 @@ export function postProcess(device,globals,images,scene,format,survey){
     drops.forEach(([x,z,y,t],i)=>pools.set([x,z,y,clock-t],64+i*4));
     device.queue.writeBuffer(water,0,pools);
   }
-  function resize(w,h,colour,flow,depth,mirror){
-    targets.forEach(t=>t.destroy());
-    targets=['Lighting','Temporal A','Temporal B'].map(label=>gpuImage(device,w,h,'rgba16float',label));
-    const base=targets[0].createView();
-    illumination=atmosphere.inputs([colour,depth,clouds,moon,images.sampler,{buffer:water},linear,mirror,survey,waves,noise]);
+  function resize(w,h,flow,depth,mirror){
+    if(targets[0]?.width!==w||targets[0]?.height!==h){
+      targets.forEach(t=>t.destroy());
+      targets=['Lighting','Temporal A','Temporal B'].map(label=>gpuImage(device,w,h,'rgba16float',label));
+      views=targets.map(t=>t.createView());
+    }
+    // The current history slot is free until resolve. Render the scene there,
+    // consume it in lighting, then resolve into it from the opposite slot.
+    const [base,...colours]=views;
+    effects.bindSmoke(depth,water);
+    bindWater=(pond=mirror,second=mirror)=>{
+      illumination=colours.map(colour=>atmosphere.inputs([colour,depth,clouds,moon,images.sampler,{buffer:water},linear,mirror,survey,waves,noise,pond,second]));
+    };
+    bindWater();
     expose=adapt.inputs([base,{buffer:ev}]);
-    resolve=[0,1].map(i=>history.inputs([base,depth,flow,targets[2-i].createView(),linear]));
-    finish=[0,1].map(i=>film.inputs([targets[1+i].createView(),linear,{buffer:ev}]));
+    resolve=[0,1].map(i=>history.inputs([base,depth,flow,views[2-i],linear]));
+    finish=[0,1].map(i=>film.inputs([views[1+i],linear,{buffer:ev}]));
+    return colours;
   }
   function render(pass,view,index){
     const draw=(name,dest,m,set)=>pass(name,{colorAttachments:[{view:dest,loadOp:'clear',storeOp:'store'}]},p=>{
       p.setPipeline(m.pipe);p.setBindGroup(1,set);p.draw(3);
     });
-    draw('Water and atmosphere',targets[0].createView(),atmosphere,illumination);
+    // Composite smoke onto the finished HDR background before metering
+    // and temporal reconstruction, without another fullscreen pass.
+    pass('Water and atmosphere',{colorAttachments:[{view:views[0],loadOp:'clear',storeOp:'store'}]},p=>{
+      p.setPipeline(atmosphere.pipe);p.setBindGroup(1,illumination[index]);p.draw(3);
+      effects.drawSmoke(p);
+    });
     pass('Metering',null,p=>{p.setPipeline(adapt.pipe);p.setBindGroup(1,expose);p.dispatchWorkgroups(1);});
-    draw('Temporal resolve',targets[index+1].createView(),history,resolve[index]);
+    draw('Temporal resolve',views[index+1],history,resolve[index]);
     draw('Lens and tone curve',view,film,finish[index]);
   }
-  return {resize,update,render};
+  return {resize,update,render,setPonds:(first,second)=>bindWater(first,second)};
 }

@@ -5,7 +5,7 @@ import {buildNavigation} from './navigation.js';
 import {survey,species} from './ranges.js';
 import {pastures} from './pastures.js';
 import {boundsDistance2,populationGrid,enterDistance,leaveDistance} from './populationGrid.js';
-import {approaches} from './personalSpace.js';
+import {approaches,viewerContact,eyeHeight} from './personalSpace.js';
 import {carvePonds} from './ponds.js';
 import {createLife} from './animalLife.js';
 
@@ -119,14 +119,39 @@ test('Both streaming thresholds use the closest edge or corner, including altitu
   }
 });
 
-test('A low approach only displaces the animal to the stand-off distance',()=>{
+test('One oriented box follows size, posture and the flight segment',()=>{
+  const a={species:'deer',x:0,y:5,z:0,yaw:0,scale:1,state:'idle',climb:0};
+  const side={x:.3,y:6,z:0};
+  assert.equal(viewerContact(a,side),null);
+  assert.ok(viewerContact(a,{...side,x:.22}));
+  a.scale=.61;
+  assert.equal(viewerContact(a,{...side,x:.22}),null);
+  a.yaw=Math.PI/2;
+  assert.ok(viewerContact(a,side));
+  const high={x:0,y:5+eyeHeight+.9,z:0};
+  assert.ok(viewerContact(a,high));
+  a.state='rest';
+  assert.equal(viewerContact(a,high),null);
+  assert.equal(viewerContact(a,{x:0,y:4,z:0}),null);
+  const start={x:-6,y:6,z:0},end={x:6,y:6,z:0};
+  assert.equal(viewerContact(a,end),null,'jumping over an animal is not a flight segment');
+  const hit=viewerContact(a,end,start);
+  assert.ok(hit.x>0&&hit.x<1&&hit.z===0);
+  assert.equal(viewerContact(a,{...end,z:.3},{...start,z:.3}),null);
+  assert.equal(viewerContact(a,{...end,y:10},{...start,y:10}),null);
+});
+
+test('Only body contact starts a short retreat, including small mammals',()=>{
   for(const key of Object.keys(species)){
     const life=createLife(grid,land,habitat);
     const r=life.samples[key];
     assert.ok(r,key);
-    const eye={x:r.x+1,y:r.y+1,z:r.z};
+    const eye={x:r.x+.48*Math.cos(r.yaw),y:r.y+eyeHeight,z:r.z-.48*Math.sin(r.yaw)};
     life.update(0,eye,12);assert.equal(life.time,0);
     const a=r.live;
+    life.update(.05,eye,12);
+    assert.ok(!a.retreat,key+' ignores a close pass');
+    eye.x=a.x+.02;eye.z=a.z;eye.y=a.y+eyeHeight;
     const distance=()=>Math.hypot(a.x-eye.x,a.z-eye.z);
     let d=distance();
     for(let i=0;i<40;i++){
@@ -140,17 +165,19 @@ test('A low approach only displaces the animal to the stand-off distance',()=>{
   }
 });
 
-test('Cinematic observation keeps the lens clear without disturbing the subject',()=>{
+test('Observation protects the subject and requires contact with another animal',()=>{
   const life=createLife(grid,land,habitat);
   const stag=life.visit(life.samples.stags);
   const other=stag.group.members.find(a=>a!==stag);
   assert.ok(other);
-  const eye=a=>({x:a.x+.7,y:a.y+1.3,z:a.z});
+  const eye=a=>({x:a.x+.02,y:a.y+eyeHeight,z:a.z});
   Object.assign(stag,{state:'rest',duration:32,elapsed:0,food:null});
   life.update(.05,eye(stag),16,stag,true);
   assert.equal(stag.state,'rest');
   assert.ok(!stag.retreat);
   const camera=eye(other);
+  life.update(.05,{...camera,x:other.x+.55*Math.cos(other.yaw),z:other.z-.55*Math.sin(other.yaw)},16,stag,true);
+  assert.ok(!other.retreat);
   life.update(.05,camera,16,stag,true);
   assert.ok(other.retreat);
   for(let i=0;i<50;i++)life.update(.05,camera,16,stag,true);

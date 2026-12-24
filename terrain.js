@@ -19,7 +19,7 @@ function pixels(tex){
   let ctx=c.getContext('2d');ctx.drawImage(tex.image,0,0);
   let buf=ctx.getImageData(0,0,N,N).data;c.width=c.height=1;return buf;
 }
-export async function landData(){
+export async function landData(nativeTerrain=false){
   const [raw,biomes,baseCover,seeds,lanes]=await Promise.all([loadBytes('isle.bin'),texture('biomes.png',false),texture('cover.png',false),loadBytes('trees.bin'),texture('lanes.png',false)]);
   const h=new Uint16Array(raw),trees=[],b=pixels(biomes),m=pixels(baseCover),survey=pixels(lanes);
   // The two low channels hold a 16-bit elevation override in isle.bin units.
@@ -43,9 +43,14 @@ export async function landData(){
     for(let j=Math.floor((z-r)*.8+1024);j<=Math.ceil((z+r)*.8+1024);j++)
     for(let i=Math.floor((x-r)*.8+1024);i<=Math.ceil((x+r)*.8+1024);i++)m[4*(i+N*j)]=0;
   }
-  const painted=document.createElement('canvas');painted.width=painted.height=N;
-  painted.getContext('2d').putImageData(new ImageData(b,N,N),0,0);
-  biomes.image=painted;biomes.needsUpdate=true;
+  // Rock contacts edit the blue channel in this same byte array. Both
+  // native surveys can read it directly. Only WebGL needs an image.
+  if(nativeTerrain)biomes.dispose();
+  else{
+    const painted=document.createElement('canvas');painted.width=painted.height=N;
+    painted.getContext('2d').putImageData(new ImageData(b,N,N),0,0);
+    biomes.image=painted;biomes.needsUpdate=true;
+  }
   const cover=new T.DataTexture(new Uint8Array(m.buffer),N,N);
   cover.generateMipmaps=true;cover.magFilter=T.LinearFilter;cover.minFilter=T.LinearMipmapLinearFilter;cover.needsUpdate=true;
   baseCover.dispose();lanes.dispose();
@@ -66,29 +71,34 @@ export async function landData(){
     if(m[4*((x*.8+1024.5|0)+N*(z*.8+1024.5|0))+3])continue;
     trees.push({x,z,y:heightAt(x,z),h:data[i+2],type:types[data[i+3]],seed:data[i+4]});
   }
-  const heightMap=new T.DataTexture(Float32Array.from(h,n=>n/128-64),N,N,T.RedFormat,T.FloatType);
-  heightMap.magFilter=heightMap.minFilter=T.NearestFilter;heightMap.needsUpdate=true;
+  let heightMap=null;
+  if(!nativeTerrain){
+    heightMap=new T.DataTexture(Float32Array.from(h,n=>n/128-64),N,N,T.RedFormat,T.FloatType);
+    heightMap.magFilter=heightMap.minFilter=T.NearestFilter;heightMap.needsUpdate=true;
+  }
   const trailAt=(x,z)=>{
     const k=4*((x*.8+1024.5|0)+N*(z*.8+1024.5|0));
     return m[k+3]?1:m[k+2]/255;
   };
-  return {h,biomes,cover,trees,surfaceAt,heightAt,heightMap,trailAt};
+  return {h,biomes:nativeTerrain?null:biomes,biomePixels:b,nativeTerrain,cover,trees,surfaceAt,heightAt,heightMap,trailAt};
 }
 // The coastline is independent of distance. Mixed cells keep the same
 // full-resolution triangles used to sample the depth of the water. Completely
 // submerged cells never reach the rasterizer. Split the boundary of each
 // coarse cell to meet fine neighbours, including along every tile edge.
 const pitch=C+1;
-const fullIndex=(()=>{
+let fullIndex,scratch;
+function prepareIndices(){
+  if(fullIndex)return;
   const buf=new Uint16Array(C*C*6);
   for(let z=0,i=0;z<C;z++)for(let x=0;x<C;x++){
     const a=z*pitch+x;
     buf[i++]=a;buf[i++]=a+pitch;buf[i++]=a+1;
     buf[i++]=a+1;buf[i++]=a+pitch;buf[i++]=a+pitch+1;
   }
-  return new T.BufferAttribute(buf,1);
-})();
-const scratch=new Uint16Array(C*C*6);
+  fullIndex=new T.BufferAttribute(buf,1);
+  scratch=new Uint16Array(C*C*6);
+}
 function gridIndex(level,pos,min,wet){
   if(level===0&&min>0)return fullIndex;
   const s=1<<level,n=C/s,bands=new Uint8Array(n*n);
@@ -149,6 +159,13 @@ export async function terrainMaps(){
   return maps;
 }
 export function terrain(scene,data,maps,bark){
+  if(data.nativeTerrain){
+    // Native rendering supplies its own indexed patch lattice, but the
+    // contact field and loose stones are shared with the compatibility path.
+    const detail=adaptiveEarth(scene,data,maps,null,null,null,null,bark);
+    return {maps,update(camera){detail(camera,3);}};
+  }
+  prepareIndices();
   const uniforms={biomeAtlas:{value:data.biomes},coverAtlas:{value:data.cover}};
   const mat=terrainMaterial();
   mat.onBeforeCompile=shader=>{

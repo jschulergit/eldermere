@@ -26,10 +26,10 @@ const move=(p,a,r,h=0)=>p.clone().add(polar(a,r,h));
 const mix=(a,b,t)=>a.clone().lerp(b,t);
 const tau=2*PI;
 
-function shape(kind,seed){
+function shape(kind,seed,nativeTerrain){
   let state=seed;
   const r=(a,b)=>a+(b-a)*(state=Math.imul(state,1664525)+1013904223>>>0)/4294967296;
-  const p=[],n=[],uv=[],flex=[],rgb=[],ix=[],join=[],reduced=[];
+  const p=[],n=[],uv=[],flex=[],rgb=[],ix=[],join=nativeTerrain?null:[],reduced=[];
   const will=kind==='willow', silver=kind==='birch', pine=kind==='scots', snag=kind==='snag';
   const old=kind==='oak', red=kind==='maple';
   const form=pine?1:red?3:2;
@@ -39,7 +39,7 @@ function shape(kind,seed){
     const i=p.length/3;
     p.push(q.x,q.y,q.z);
     norm.normalize();n.push(norm.x,norm.y,norm.z);
-    uv.push(u,v);rgb.push(a,b,c);flex.push(f);join.push(jx,jy,1,j);return i;
+    uv.push(u,v);rgb.push(a,b,c);flex.push(f);join?.push(jx,jy,1,j);return i;
   }
   function quad(a,b,c,d){ix.push(a,b,c,c,d,a);}
 
@@ -267,13 +267,16 @@ function shape(kind,seed){
     }
   }
   const geometry=new T.BufferGeometry();
-  for(const [key,array,length] of [['position',p,3],['normal',n,3],['uv',uv,2],['flex',flex,1],['color',rgb,3],['arbJoin',join,4]]){
+  for(const [key,array,length] of [['position',p,3],['normal',n,3],['uv',uv,2],['flex',flex,1],['color',rgb,3]]){
     geometry.setAttribute(key,new T.Float32BufferAttribute(array,length));
   }
   geometry.setIndex(ix);
-  geometry.computeTangents();
-  geometry.setAttribute('arbTangent',geometry.getAttribute('tangent'));
-  geometry.deleteAttribute('tangent');
+  if(join){
+    geometry.setAttribute('arbJoin',new T.Float32BufferAttribute(join,4));
+    geometry.computeTangents();
+    geometry.setAttribute('arbTangent',geometry.getAttribute('tangent'));
+    geometry.deleteAttribute('tangent');
+  }
   function subset(indices){
     const g=new T.BufferGeometry();
     for(const [key,value] of Object.entries(geometry.attributes))g.setAttribute(key,value);
@@ -289,7 +292,7 @@ export function createGrove(scene,land){
   const plants=[],species=[];
   let seed=7013;
   for(const [kind,locations] of Object.entries(stands)){
-    const shapes=shape(kind,seed+=3989);
+    const shapes=shape(kind,seed+=3989,land.nativeTerrain);
     const family=kind==='scots'?0:kind==='birch'||kind==='maple'?12:6;
     // Reuse the forest shaders, depth passes, distance bands and wind
     // exactly. Keep the landmark silhouette even at island overview scale.

@@ -151,7 +151,7 @@ const woodFlowers=[1,6,9,20,21,27,28,29];
 const select=(a,t)=>a[min(a.length-1,floor(a.length*t))];
 const deerFlowers=[0,0,1,1,2,3,4,5,5,5,6,8,10,11,14,17,24,27];
 const proportions=[1,1,.91,.78,.73,1,.77,1];
-function scatter(cell,k,site,land,surfaceAt,ecology,colonies,quality){
+function scatter(cell,k,site,land,surfaceAt,ecology,colonies,quality,heights){
   // Lower presets already have the inexpensive base meadow. Only add
   // the regional colonies and their natural trampling here.
   const grid=quality===3?schedules[k][2]:0,rand=stream(seedFor(cell.i,cell.j,k));
@@ -215,8 +215,9 @@ function scatter(cell,k,site,land,surfaceAt,ecology,colonies,quality){
       shade=.89+rand()*.21;
     }
     const angle=rand()*tau;
-    const y=(k<=1||k>=5)&&land.fineHeight?land.fineHeight(x,z):s.y;
-    blocks[variant].push(x,y-(k===5?.009:.036),z,h,cos(angle),sin(angle),dry,shade,
+    const y=heights?heights[blocks[variant].length/12]:
+      ((k<=1||k>=5)&&land.fineHeight?land.fineHeight(x,z):s.y)-(k===5?.009:.036);
+    blocks[variant].push(x,y,z,h,cos(angle),sin(angle),dry,shade,
       k>=6?1:curl,k>=6?1:width/6*proportions[k],moisture,0);
   }
   if(k>=6){
@@ -253,6 +254,7 @@ export function createPrairie(scene,land,surfaceAt,ecology,woodland){
   const pressed=createTracks(woodland),colonies=meadowDrifts(land,ecology,woodland);
   const cells=new Map(),clip=new T.Matrix4(),frustum=new T.Frustum(),ball=new T.Sphere();
   let visits,activeCells=[],lastQuality;
+  const cachedBytes=new Float64Array(schedules.length);
   const sets=[];
   const oldButterflies=scene.getObjectByName('Butterflies');
   function build(k){
@@ -283,21 +285,63 @@ export function createPrairie(scene,land,surfaceAt,ecology,woodland){
   }
   let last=new T.Vector3(1e6,1e6,1e6),rotation=new T.Quaternion(),zoom;
   const site={};
+  function bytes(rows){
+    if(!rows)return 0;
+    if(rows instanceof Float32Array)return rows.byteLength;
+    let size=0;
+    for(const row of rows)if(row)size+=row.byteLength;
+    return size;
+  }
+  function store(cell,k,rows){
+    cachedBytes[k]+=bytes(rows)-bytes(cell.data[k]);
+    return cell.data[k]=rows;
+  }
+  let retireTimer;
+  function retireGrass(){
+    retireTimer=undefined;
+    // Each of the first six bands has one geometry and its own pair of
+    // materials. Leave the shared flower and seed-head batches intact.
+    for(let k=0;k<6;k++){
+      const {mesh}=sets[k][0];
+      mesh.removeFromParent();
+      mesh.geometry.dispose();mesh.material.dispose();mesh.customDepthMaterial.dispose();
+      sets[k]=undefined;
+    }
+    for(const cell of cells.values())for(let k=0;k<6;k++){
+      const rows=cell.data[k];
+      if(!rows||rows instanceof Float32Array)continue;
+      // Scatter is deterministic except for fine heights read from the
+      // view-dependent contact cache. Keep just those final Y values.
+      const src=rows[0];
+      let heights;
+      if(src&&(k<=1||k===5)){
+        heights=new Float32Array(src.length/12);
+        for(let i=0;i<heights.length;i++)heights[i]=src[12*i+1];
+      }
+      store(cell,k,heights);
+    }
+    if(lastQuality===3)lastQuality=undefined;
+  }
   function update(camera,time,dt,hour,quality){
     const pos=camera.position;
     const cinematic=quality===3,reach=meadowReach[quality];
+    if(cinematic&&retireTimer!==undefined){
+      clearTimeout(retireTimer);retireTimer=undefined;
+    }else if(!cinematic&&sets[0]&&retireTimer===undefined){
+      retireTimer=setTimeout(retireGrass,8000);
+    }
     garden.visible=pos.y<(cinematic?404:225);
     if(oldButterflies)oldButterflies.material.visible=quality<2;
     pressed(pos,time,garden.visible);
     if(!garden.visible)return;
     if(quality>=2)visits??=pollinators(garden);
-    const visit=()=>visits?.(activeCells,quality>=2?hour:0);
+    const visit=()=>visits?.(activeCells,quality>=2?hour:0,quality);
     if(lastQuality===quality&&last.distanceToSquared(pos)<.015&&abs(rotation.dot(camera.quaternion))>.99999&&zoom===camera.projectionMatrix.elements[0]){
       visit();return;
     }
     if(lastQuality!==quality){
       for(const cell of cells.values()){
-        cell.data[6]=cell.data[7]=cell.visitors=undefined;
+        store(cell,6,undefined);store(cell,7,undefined);cell.visitors=undefined;
       }
       lastQuality=quality;
     }
@@ -305,7 +349,10 @@ export function createPrairie(scene,land,surfaceAt,ecology,woodland){
     clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
     frustum.setFromProjectionMatrix(clip,camera.coordinateSystem,camera.reversedDepth);
     const ix=floor(pos.x/tile),iz=floor(pos.z/tile),visible=[];
-    if(cells.size>3450)for(const [id,c] of cells)if(abs(c.i-ix)>30||abs(c.j-iz)>30)cells.delete(id);
+    if(cells.size>3450)for(const [id,c] of cells)if(abs(c.i-ix)>30||abs(c.j-iz)>30){
+      for(let k=0;k<c.data.length;k++)cachedBytes[k]-=bytes(c.data[k]);
+      cells.delete(id);
+    }
     const limit=cinematic?233:44*reach*1.05+8,span=cinematic?29:ceil(limit/tile);
     for(let j=iz-span;j<=iz+span;j++)for(let i=ix-span;i<=ix+span;i++){
       const x=(i+.5)*tile,z=(j+.5)*tile,id=i+j*4096;
@@ -336,7 +383,10 @@ export function createPrairie(scene,land,surfaceAt,ecology,woodland){
       for(const batch of set)batch.n=0;
       for(const cell of visible){
         if(cell.dist>end+8)break;
-        const blocks=cell.data[k]??=scatter(cell,k,site,land,surfaceAt,ecology,colonies,quality);
+        let blocks=cell.data[k];
+        if(!blocks||blocks instanceof Float32Array){
+          blocks=store(cell,k,scatter(cell,k,site,land,surfaceAt,ecology,colonies,quality,blocks));
+        }
         for(let j=0;j<blocks.length;j++){
           const src=blocks[j];
           if(!src)continue;
@@ -370,5 +420,5 @@ export function createPrairie(scene,land,surfaceAt,ecology,woodland){
     activeCells=visible;
     visit();
   }
-  return {update};
+  return {update,cachedBytes};
 }

@@ -1,5 +1,6 @@
 import * as T from 'three';
 import {makeBeast,beastDispose,cachedCoat} from './beasts.js';
+import {coatPreparation} from './coatPrep.js';
 import {species,sq,survey} from './ranges.js';
 import {buildNavigation} from './navigation.js';
 import {createLife} from './animalLife.js';
@@ -78,6 +79,7 @@ export function createWoodland(scene,land,ecology,rocks){
   habitat.fields=pastures(land,nav,ecology,habitat);
   carvePonds(land,nav,habitat);
   const life=createLife(nav,land,habitat,ecology),{animals}=life;
+  const prep=coatPreparation();
   const forage=createForage(scene,land,habitat.foods);
   const display=pathDisplay(scene,land,nav,life);
   const models=new Map(),ground=land.heightAt;
@@ -112,9 +114,14 @@ export function createWoodland(scene,land,ecology,rocks){
       fallback||life.samples.deer;
   }
 
-  // The naturalist camera is a passive observer. Taking control returns the
-  // eye to the animal senses and lets a low fly-by startle a nearby animal.
+  const resident=key=>residents[key]||life.samples[key]||byType[key][0];
+  function prewarm(key,individual){
+    prep.aim(life.records[(individual||resident(key)).id]);
+  }
+  // The naturalist camera is a passive observer. Taking control restores
+  // contact with the animal's body box.
   function release(){
+    prep.aim(null);
     focus=null;panorama=showcase=false;document.body.classList.remove('observing');
   }
   const framing={deer:[4.62,1.48],boar:[3.18,1.21],fox:[2.13,.85],rabbit:[1.17,.49],squirrel:[.92,.405],goat:[3.21,1.32]};
@@ -233,9 +240,10 @@ export function createWoodland(scene,land,ecology,rocks){
     camera.lookAt(subject);
   }
   function observe(camera,key,individual){
-    const list=byType[key];
     panorama=!!individual?.panorama;showcase=!!individual?.showcase;
-    const marker=life.records[(individual||residents[key]||life.samples[key]||list[0]).id];
+    const marker=life.records[(individual||resident(key)).id];
+    prep.needed.clear();
+    prep.aim(marker);
     // Frame the destination before loading any tiles. A herd panorama
     // can be several dozen metres away from the animal used as its marker.
     focus=marker.live||{...marker,state:marker.drinking?'drink':'idle',...marker.saved};
@@ -311,13 +319,14 @@ export function createWoodland(scene,land,ecology,rocks){
     if(a.slot>=0&&models.get(a)?.detailed!==detailed)rig(a,radius,detailed);
     pending=null;
   }
-  function update(camera,dt,hour,clock,quality,night,viewDt){
+  const previousEye=new T.Vector3(),prediction=new T.Vector3();
+  function update(camera,dt,hour,clock,quality,night,viewDt,flightStart){
     cinematic=quality===3;
     const portrait=focus&&!panorama&&!el('paths').checked;
     camera.userData.meadowFocus=!!(cinematic&&portrait&&(showcase||el('animalAngle').value==='portrait'));
     const fineFloor=land.fineHeight||ground;
     const eye=camera.position;
-    life.update(dt,eye,hour,focus,showcase);
+    life.update(dt,eye,hour,focus,showcase,flightStart);
     if(focus)watch(camera,viewDt);
     const opening=portrait?(focus.spec.body<.42?1:focus.species==='deer'?0:.65):0;
     foliageUniforms.animalEye.value.set(focus?.x||0,focus?.y||0,focus?.z||0,opening);
@@ -332,18 +341,44 @@ export function createWoodland(scene,land,ecology,rocks){
       }
     }
     pending=null;
+    prep.needed.clear();
+    // Look about half a second ahead, ignoring teleports. Predictive work
+    // never promotes a model or changes its actual detail thresholds.
+    prediction.subVectors(eye,previousEye);
+    const step=prediction.length();
+    if(step>0&&step<32&&viewDt>0)prediction.multiplyScalar(min(.5/viewDt,28/step));
+    else prediction.setScalar(0);
+    previousEye.copy(eye);
+    prediction.add(eye);
+    let approach=null,nearest=Infinity;
     distant.begin();
     for(const a of animals){
       const model=models.get(a),detailed=cinematic||closeAnimals.has(a);
-      if(model?.detailed===detailed)continue;
       const radius=factor*(12+a.spec.body*39);
       const d2=sq(a,eye)+(a.y-eye.y)**2;
+      if(!model?.detailed&&(!detailed||d2>=radius**2)){
+        const reach=cinematic?radius:max(8,coatReach[quality]*(.28+.76*sqrt(a.spec.body*a.scale)));
+        if(d2<(reach+34)**2){
+          const move=.5*a.speed;
+          const future=(a.x+move*sin(a.yaw)-prediction.x)**2+(a.y-prediction.y)**2+
+            (a.z+move*cos(a.yaw)-prediction.z)**2;
+          if(future<d2&&future<reach**2&&future<nearest){approach=a;nearest=future;}
+        }
+      }
+      if(model?.detailed===detailed)continue;
       // Build foreground coats before this frame is drawn. Farther away
       // reuse warm skins immediately and prepare cold ones one at a time.
       if(foreground.has(a)||model&&!detailed||detailed&&d2<radius**2&&cachedCoat(a))rig(a,radius,detailed);
-      else if(d2<radius**2&&(!pending||detailed&&!pending.detailed||detailed===pending.detailed&&d2<pending.d2))
-        pending={a,radius,d2,detailed};
+      else if(d2<radius**2){
+        if(detailed)prep.needed.add(a.id);
+        if(!pending||detailed&&!pending.detailed||detailed===pending.detailed&&d2<pending.d2)
+          pending={a,radius,d2,detailed};
+      }
     }
+    if(approach)prep.needed.add(approach.id);
+    if(pending?.detailed){
+      if(prep.start(pending.a))pending=null;
+    }else if(approach)prep.start(approach);
     if(pending&&!scheduled){
       scheduled=true;
       if(window.requestIdleCallback)window.requestIdleCallback(upgrade,{timeout:65});
@@ -380,7 +415,7 @@ export function createWoodland(scene,land,ecology,rocks){
     }
     distant.finish();shadow.finish();
   }
-  return {life,nav,habitat,update,observe,release,nextAnimal,selectEvent,byType,display,
+  return {life,nav,habitat,update,observe,release,nextAnimal,selectEvent,byType,display,prewarm,coatPrep:prep.stats,
     get focus(){return focus;},get showcase(){return showcase;},get panorama(){return panorama;},
     surfaceAt:forage.surfaceAt};
 }

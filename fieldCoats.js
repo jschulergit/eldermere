@@ -1,21 +1,9 @@
 // Five more continuous bind-space surfaces, with individual facial masks,
 // patterns, bone blends and different distributions of guard hairs.
-import * as T from 'three';
+import * as T from './lib/three.core.min.js';
 
-const name='fauna.bin';
-const scans={};
-if(typeof document!=='undefined'){
-  const raw=await (await fetch('assets/'+name)).arrayBuffer();
-  let offset=0;
-  for(const key of ['goat','fox','rabbit','boar','squirrel']){
-    const [verts,count]=new Uint32Array(raw,offset,2);
-    const points=new Float32Array(raw,offset+=8,3*verts);
-    const faces=new Uint32Array(raw,offset+=12*verts,3*count);
-    offset+=count*12;
-    scans[key]={points,faces};
-  }
-}
-export const hasCoat=species=>!!scans[species];
+import {contours as scans} from './coatSources.js';
+export const hasCoat=species=>species!=='deer'&&!!scans[species];
 
 const {sin,cos,abs,min,max,exp}=Math;
 const unit=v=>min(1,max(0,v));

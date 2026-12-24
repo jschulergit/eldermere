@@ -8,6 +8,19 @@ try{
   for(const renderer of ['webgpu','webgl']){
     const page=await browser.newPage({viewport:{width:1280,height:800},offline:base.startsWith('file:')});
     const errors=[];
+    // An offline module worker can fail silently because immediate encounters
+    // also have a main-thread path. Require a real transferable coat here.
+    await page.addInitScript(()=>{
+      window.coatsPrepared=0;
+      window.Worker=class extends Worker{
+        constructor(url,options){
+          super(url,options);
+          if(options?.name==='Wildlife coats')this.addEventListener('message',({data})=>{
+            if(data?.attributes?.position?.array?.length&&data?.index?.length)window.coatsPrepared++;
+          });
+        }
+      };
+    });
     page.on('pageerror',e=>errors.push(e.message.slice(0,500)));
     page.on('console',m=>{if(m.type()==='error')errors.push(m.text().slice(0,500));});
     const frames=n=>page.evaluate(async n=>{for(let i=0;i<n;i++)await new Promise(requestAnimationFrame);},n);
@@ -21,6 +34,7 @@ try{
     await page.goto(base+'?strictGPU&cinematic&renderer='+renderer+'#showcase',{waitUntil:'domcontentloaded',timeout:120000});
     await page.waitForFunction(()=>!document.querySelector('#loading')||document.querySelector('#phase')?.style.whiteSpace==='pre-wrap',null,{timeout:120000});
     await check('Deer Pond',35);
+    await page.waitForFunction(()=>window.coatsPrepared>0,null,{timeout:20000});
     await page.keyboard.press('m');
     await click('button[data-layer="animals"]');
     const names=['Red deer','Red fox','Wild rabbit','Wild boar','Red squirrel','Goat'];

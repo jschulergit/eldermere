@@ -1,6 +1,7 @@
 import * as T from 'three';
 import {compressedLayers} from './textures.js';
 import {erodedBanks} from './scree.js';
+import {pageBaker,reliefPrefetch} from './reliefPages.js';
 
 // Generated height tiles cover the complete 2.56 km square. The surveyed
 // grid stays authoritative for navigation, architecture and water. A 10 m
@@ -77,20 +78,19 @@ function field(data,surface){
   canvas.width=canvas.height=1024;
   const ctx=canvas.getContext('2d');
   ctx.drawImage(surface.userData.heightImage||surface.image,0,0,1024,1024);
-  const atlas=ctx.getImageData(0,0,1024,1024).data;
+  const raw=ctx.getImageData(0,0,1024,1024).data;
+  delete surface.userData.heightImage;
+  const atlas=new Uint8Array(1024*1024);
+  for(let i=0;i<atlas.length;i++)atlas[i]=raw[i*4+2];
   canvas.width=canvas.height=1;
-  const scan=(x,z,offset)=>atlas[offset+((floor(x*512)&511)+(floor(z*512)&511)*1024)*4+2]/255;
-  const grass=(x,z)=>scan(.37*x,.37*z,0)-.37;
-  const gravel=(x,z)=>scan(.24*x,.24*z,2048)-.36;
-  const ledge=(x,z)=>scan(.081*x,.081*z,2097152)-.635;
-  const sand=(x,z)=>scan(.059*x,.059*z,2099200)-.628;
+  const scan=(x,z,offset)=>atlas[offset+(floor(x*512)&511)+(floor(z*512)&511)*1024]/255;
   const repeat=512,unit=128;
   const wave=new Uint8Array(repeat*repeat);
   for(let j=0;j<repeat;j++)for(let i=0;i<repeat;i++){
     const x=i/repeat,z=j/repeat;
-    const ridge=abs(scan(11*x-3*z,11*z+3*x,2097152)-.63);
-    const drench=scan(4*x+z,4*z-x,2097152)-.65;
-    const r=-.53*max(0,.043-ridge)+drench*.078+.065*(scan(23*x,23*z,2048)-.36);
+    const ridge=abs(scan(11*x-3*z,11*z+3*x,524288)-.63);
+    const drench=scan(4*x+z,4*z-x,524288)-.65;
+    const r=-.53*max(0,.043-ridge)+drench*.078+.065*(scan(23*x,23*z,512)-.36);
     wave[i+repeat*j]=max(0,min(255,round(142+r*1550)));
   }
   const ripples=new T.DataTexture(wave,repeat,repeat,T.RedFormat);
@@ -100,42 +100,24 @@ function field(data,surface){
   store.minFilter=store.magFilter=T.LinearFilter;
   store.needsUpdate=true;
   const pool=Array.from({length:layers},(_,layer)=>({layer,frame:-1}));
-  const pages=new Map();
+  const pages=new Map(),activeKeys=new Set();
   let frame=0,cursor=0;
   const lodEye=new T.Vector3();
-  const pad=side+2,cache=new Float32Array(pad*pad);
-  function make(layer,ox,oz){
-    // The one-vertex apron yields identical derivatives on both sides of a
-    // tile and eliminates seams when individual virtual pages are evicted.
-    for(let j=0;j<pad;j++)for(let i=0;i<pad;i++){
-      const X=ox+(i-1)*extent,Z=oz+(j-1)*extent;
-      const u=X*.8+1024,v=Z*.8+1024,x=floor(u),z=floor(v),k=x+z*N;
-      const a=u-x,b=v-z;
-      const at=k=>slope[4*k+3];
-      const path=blend(blend(at(k),at(k+1),a),blend(at(k+N),at(k+N+1),a),b)/255;
-      const incline=clamp((255-slope[k*4+1])*.032);
-      const coast=clamp((8590-h[k])/350);
-      const dry=grass(X,Z)*.079+.029*gravel(X,Z);
-      const strata=.32*ledge(X,Z)+.074*gravel(X,Z);
-      const detail=blend(blend(dry,strata,incline),.205*sand(X,Z)+.036*gravel(X,Z),coast);
-      // Twin depressed ruts follow the same surveyed lane as the colour pass.
-      const rut=1-smooth(abs(path-.786)*9);
-      cache[i+j*pad]=blend(detail,.14*gravel(X,Z),path)-rut*.033;
-    }
+  const bake=pageBaker(atlas,side,extent);
+  const {ready,predict,stop}=reliefPrefetch({atlas,side,extent,h,slope,N,span,key,pages});
+  function make(layer,ox,oz,id){
     const begin=layer*side*side*4;
-    for(let j=0;j<side;j++)for(let i=0;i<side;i++){
-      const k=i+1+(j+1)*pad,offset=begin+4*(i+j*side);
-      const h=cache[k],l=cache[k-1],r=cache[k+1],a=cache[k-pad],b=cache[k+pad];
-      fine[offset]=round(255*clamp(.5+3.4*h));
-      fine[offset+1]=round(255*clamp(.5+(l-r)*.25/extent));
-      fine[offset+2]=round(255*clamp(.5+(a-b)*.25/extent));
-      fine[offset+3]=round(255*clamp(1-2.3*max(0,l+r+a+b-4*h)));
-    }
+    const prepared=ready.get(id);
+    if(prepared){fine.set(prepared,begin);ready.delete(id);}
+    else bake(ox,oz,h,slope,N,0,0,fine,begin);
     store.addLayerUpdate(layer);
   }
   const columns=256;
   function place(p){
     frame++;
+    // The physical cache spans several positions. Publish only this
+    // footprint to the GPU's 16×16 lookup, even on an all-hit return.
+    activeKeys.clear();
     let changed=false;
     const nearby=[];
     const kx=floor(p.x/span),kz=floor(p.z/span);
@@ -145,6 +127,7 @@ function field(data,surface){
       const dx=max(0,abs(p.x-x-5)-5),dz=max(0,abs(p.z-z-5)-5);
       if(dx*dx+dz*dz>34*34)continue;
       const id=key(i,j),page=pages.get(id);
+      activeKeys.add(id);
       if(page)page.frame=frame;
       else nearby.push({x,z,id});
     }
@@ -153,10 +136,11 @@ function field(data,surface){
       const r=pool[cursor];
       pages.delete(r.id);
       r.frame=frame;r.id=id;
-      make(r.layer,x,z);changed=true;
+      make(r.layer,x,z,id);changed=true;
       pages.set(id,r);
     }
     if(changed)store.needsUpdate=true;
+    predict(p);
   }
   function fineHeight(x,z){
     const y=data.heightAt(x,z);
@@ -182,7 +166,7 @@ function field(data,surface){
     }
     return y+gain*offset*(1-smooth((d-280)/150));
   }
-  return {fineHeight,place,lodEye,pages,uniforms:{landGrid:{value:heights},landGradient:{value:normals},
+  return {fineHeight,place,lodEye,pages,activeKeys,stop,uniforms:{landGrid:{value:heights},landGradient:{value:normals},
     landDetail:{value:store},landFlow:{value:ripples},landCamera:{value:lodEye}}};
 }
 
@@ -403,7 +387,7 @@ function visibilityBatches(scene,build,data,shader){
   return {fill,finish};
 }
 export function adaptiveEarth(scene,data,maps,uniforms,geoLib,geoMix,lamps,bark){
-  const build=lattice();
+  const build=data.nativeTerrain?null:lattice();
   let scans,batches,small,enabled=false;
   const prev=new T.Vector3(1e6,1e6,1e6);
   data.fineHeight=(x,z)=>enabled?scans.fineHeight(x,z):data.heightAt(x,z);
@@ -412,6 +396,7 @@ export function adaptiveEarth(scene,data,maps,uniforms,geoLib,geoMix,lamps,bark)
       if(enabled){
         for(const t of tiles)t.mesh.visible=true;
         batches.finish();
+        scans.stop();
         small(camera,false);
         enabled=false;
       }
@@ -421,7 +406,7 @@ export function adaptiveEarth(scene,data,maps,uniforms,geoLib,geoMix,lamps,bark)
       scans=field(data,maps.surface);
       data.relief=scans;
       small=erodedBanks(scene,data,maps,bark);
-      batches=visibilityBatches(scene,build,data,material(maps,uniforms,geoLib,geoMix,scans,lamps));
+      if(build)batches=visibilityBatches(scene,build,data,material(maps,uniforms,geoLib,geoMix,scans,lamps));
     }
     const p=camera.position;
     if(enabled&&prev.distanceToSquared(p)<.25){small(camera,true);return;}

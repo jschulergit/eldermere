@@ -47,6 +47,31 @@ export function gpuWaves(device){
   return texture;
 }
 
+// Both the water composite and transparent particles need the same
+// ray/plane intersection, including the surveyed shape of each pond.
+export const waterSurfaceWGSL=`
+struct Water { pools:array<vec4f,16>, drops:array<vec4f,8>, cells:array<vec4u,32>, solar:vec4f }
+struct SurfaceHit { level:f32, slot:i32 }
+fn waterSurface(world:vec3f,d:vec3f)->SurfaceHit{
+  var surface=SurfaceHit(0.,0);
+  for(var j=0;j<16;j++){
+    let b=water.pools[j];
+    if(b.w==0.){break;}
+    if(g.eye.y>b.y&&world.y<b.y&&b.y>surface.level){
+      let hit=g.eye.xz+d.xz*((b.y-g.eye.y)/d.y);
+      // A hillside dropping away behind the bank must not become a pond.
+      let cell=vec2i(floor(hit*.8))-vec2i(b.xz);
+      if(all(cell>=vec2i(0))&&all(cell<vec2i(16))){
+        let bit=cell.x+16*cell.y;
+        let row=water.cells[2*j+(bit>>7u)][(bit>>5u)&3];
+        if((row&(1u<<u32(bit&31)))!=0u){surface=SurfaceHit(b.y,i32(b.w)-1);}
+      }
+    }
+  }
+  return surface;
+}
+`;
+
 export const waterWGSL=`
 // Project adjacent pixel rays onto this particular water plane. Hardware
 // screen derivatives cross banks, leaves and posts in this deferred pass,
@@ -108,7 +133,7 @@ fn traceWater(point:vec3f,ray:vec3f,sky:vec3f)->vec3f{
   return sky;
 }
 
-fn liquid(point:vec3f,d:vec3f,bed:vec3f,h:f32)->vec3f{
+fn liquid(point:vec3f,d:vec3f,bed:vec3f,h:f32,slot:i32)->vec3f{
   let pond=point.y>.05;
   let p=point.xz;
   let t=g.eye.w;
@@ -151,10 +176,12 @@ fn liquid(point:vec3f,d:vec3f,bed:vec3f,h:f32)->vec3f{
   slope*=1.-smoothstep(.38,2.7,distance(g.eye.xyz,point)/g.size.y);
   let normal=normalize(vec3f(slope.x,1.,slope.y));
   let grazing=1.-clamp(dot(eye,normal),0.,1.);
-  // The selected plane has a complete overscanned scene reflection.
-  // Trace the screen only for surfaces beyond that mirror's coverage.
+  // The river keeps its own full mirror even when a pond enters the view.
+  // Only distant ponds and the high overview use the screen-space trace.
+  var weight=select(0.,1.,g.moon.w>=0.);
+  if(pond){weight=select(0.,g.ponds[1+slot],slot>0);}
   var reflection=vec3f(0.);
-  if(abs(point.y-g.moon.w)>.03){
+  if(weight<1.){
     // Restrict the projected fallback warp near the horizon. Looking into
     // a locally back-facing wave should still sample the far bank.
     let undisturbed=vec3f(d.x,-d.y,d.z);
@@ -174,7 +201,7 @@ fn liquid(point:vec3f,d:vec3f,bed:vec3f,h:f32)->vec3f{
     }
     reflection=traceWater(point,ray,environment);
   }
-  reflection=planarReflection(point,slope,reflection);
+  if(weight>0.){reflection=mix(reflection,planarReflection(point,slope,slot),weight);}
   let shadow=shadeAt(point);
   let glint=dot(normal,normalize(eye+g.sun.xyz));
   let sparkle=dot(normal,normalize(eye+moon));

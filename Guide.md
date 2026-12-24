@@ -23,7 +23,7 @@ The viewer carries the original textures and KTX2 derivatives. For comparison, o
 
 ## First flight
 
-Switching to another window or tab pauses rendering, guided flight and the automatic day and night cycle. They resume where you left off when the viewer regains focus. Press any movement keys again to continue flying manually.
+If the viewer finishes loading in the background, it draws the starting view once and pauses. Switching to another window or tab pauses rendering, guided flight and the automatic day and night cycle. They resume where you left off when the viewer regains focus. Press any movement keys again to continue flying manually.
 
 Hold **Space** to fly toward the top of the screen. This direction follows the camera as you tilt it. Use **Q** and **E** for vertical movement relative to the ground. Press **Escape** during flight to stop and reset the camera to Crown Vale. If a panel is open, Escape closes it first.
 
@@ -62,7 +62,7 @@ Under **M → Wildlife**, choose **Portrait** for a 39° lens that follows indiv
 
 Press **M** and choose **Wildlife**. Select [Goat herd](http://127.0.0.1:4196/#herd) or [Deer herd](http://127.0.0.1:4196/#stags) for a view across a whole pasture. Bright dots show active animals. Dim dots mark the last positions of animals in unloaded areas. Select either kind to visit. The map lists the population of each species and the number currently active nearby.
 
-Press **V** for an individual close-up, then press it again to switch animals. The arrows change species. **H** hides the controls. The normal observer camera is silent. In the low Cinematic view, passing herd members give the camera a little room. Use movement keys, arrow keys or a mouse drag to take control. Hold **Z** to approach slowly. When you get within about eight feet at ground level, the animal steps back just far enough to give you about ten feet of room. Other herd members keep grazing. Animals ignore feeding, hunting and social routes that would bring them closer to a nearby viewer. **Escape** returns to Crown Vale.
+Press **V** for an individual close-up, then press it again to switch animals. The arrows change species. **H** hides the controls. The observer camera leaves the subject undisturbed. Use movement keys, arrow keys or a mouse drag to take control. Hold **Z** to approach slowly. You can fly right alongside an animal. Bumping into its body makes just that animal move away to give you about ten feet of room. Animals still avoid routes that would bring them closer to a nearby viewer and respond to predators. **Escape** returns to Crown Vale.
 
 | Watch | What to look for |
 | --- | --- |
