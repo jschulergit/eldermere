@@ -1,7 +1,9 @@
 import {Group} from 'three';
+import {foliageUniforms} from './foliage.js';
 import {grasses,flowers,sheaf,seedhead,flower} from './pasturePlants.js';
 import {pollinators} from './nectar.js';
 import {germination} from './gpuGermination.js';
+import {meadowDrifts,meadowReach,seedRetention,maxParcels,seedRadius} from './meadowDrifts.js';
 import {meadowRaster} from './gpuBlades.js';
 import {colourTargets,depthState,bind,gpuBuffer} from './gpuShared.js';
 import {fieldWGSL} from './gpuTerrainMesh.js';
@@ -12,28 +14,11 @@ const bands=[
   [12,7,62,1],[27,18,32,1],[61,41,16,.91],[127,88,9,.78],
   [217,152,5,.73],[13,7,17,1],[33,20,17,1],[44,25,11,1]
 ];
-// Only the centres of the authored drifts are sent to the GPU. It scatters
-// the white umbels, mallows, wild clover, and amber woodrush (-1) in situ.
-const drifts=[
-  [-195.08,814.8,5,5,.83,.31],[-194.44,814.34,24,4,1.04,.43],
-  [-194.73,813.66,0,4,.88,.29],[-195.29,812.51,1,7,.9,.58],
-  [-195.93,811.95,2,7,.86,.63],[-196.34,813.14,17,6,.79,.58],
-  [-199.16,813.77,3,7,.74,.52],[-199.68,814.32,27,4,.6,.4],
-  [-199.65,810.6,0,12,1.05,.7],[-199.28,810.36,1,9,.89,.75],
-  [-201.28,809.43,0,14,.91,.93],[-195.47,810.34,14,6,.86,.71],
-  [-193.29,812.07,1,7,.94,.62],[-192.06,810.52,5,8,.89,.62],
-  [-201.69,812.24,11,9,.75,.81],[-199.3,815.67,7,4,.64,.53],
-  [-199.85,814.08,-1,23,.97,.48],[-198.9,815.57,-1,9,.65,.41],
-  [-199.4,811.5,-1,22,1.04,.69],[-200.7,809.69,-1,38,1.07,.79],
-  [-195.3,811.88,-1,14,1,.43],[-194.32,810.7,-1,14,.98,.53],
-  [-195.12,814.04,-1,11,.82,.42],[-194.34,814.47,-1,14,.92,.61]
-];
 const plantCount=10+flowers.length,batchCount=plantCount+3;
 const rootBytes=48,visitorBytes=112;
 
 // Keep the same absolute seeds across presets. A smaller budget examines
 // fewer workgroups and retains a nested subset of the original clumps.
-const reach=[.45,.63,.81,1];
 const retention=[
   [.08,.74,.87,.92,.9,.11,.34,.58],
   [.28,.82,.84,.94,.98,.46,.53,.72],
@@ -41,18 +26,18 @@ const retention=[
   [1,1,1,1,1,1,1,1]
 ];
 function recipes(quality){
-  const rows=new Float32Array(4*(batchCount+2*bands.length+grasses.length+flowers.length+2*drifts.length));
+  const rows=new Float32Array(4*(batchCount+2*bands.length+grasses.length+flowers.length+2*maxParcels));
   const ints=new Uint32Array(rows.buffer);
   let groups=0,sites=0,visitors=0;
   const cap=[];
   for(let i=0;i<bands.length;i++){
     const [radius,fade,count,width]=bands[i],rate=count/8;
-    const budget=reach[quality],keep=retention[quality][i];
+    const budget=meadowReach[quality],keep=retention[quality][i];
     const r=radius*rate*1.05+2;
     const size=keep?2*Math.ceil((r*budget+1)/8):0;
     const scale=1+(1-budget)*.66+(1-keep)*.48;
     rows.set([groups,size,rate,radius*budget],4*(batchCount+i));
-    rows.set([fade*budget,width*scale,keep,0],4*(batchCount+bands.length+i));
+    rows.set([fade*budget,width*scale,keep,seedRetention[quality]],4*(batchCount+bands.length+i));
     groups+=size*size;
     cap.push(Math.ceil(Math.PI*r*r));
   }
@@ -66,8 +51,8 @@ function recipes(quality){
   function put(...v){rows.set(v,cursor);cursor+=v.length;}
   for(const [,height,width,bend,tint,ear] of grasses)put(height,width,bend,tint+4*ear);
   for(const [,height,habit] of flowers)put(height,(habit===1?.104:habit===2?.05:.02)+.009,0,0);
-  for(const [x,z,kind,n,h,r] of drifts)put(x,z,r,h,kind,n,0,0);
-  return {rows,ints,groups,sites,visitors};
+  const ring=Math.min(seedRadius,Math.ceil((44*meadowReach[quality]*1.05+1.1)/8));
+  return {rows,ints,groups,sites,visitors,sourceOffset:cursor,ring};
 }
 
 function gardenMesh(upload){
@@ -118,7 +103,10 @@ function survey(land,ecology,texture){
   const soil=ctx.getImageData(0,0,n,n).data;
   const data=new Uint8Array(2*h.length);
   for(let j=0,i=0;j<h.length;j++,i+=4){
-    data[2*j]=m[i];data[2*j+1]=soil[i];
+    data[2*j]=m[i];
+    // Reserve one tint bit for the same lane/footpath exclusion as WebGL.
+    // Fine grass can feather a verge, but tall blooms never occupy a lane.
+    data[2*j+1]=(soil[i]&254)|Number(m[i+3]!==0||m[i+2]>30);
   }
   for(const pond of land.ponds||[])for(const q of pond.cells){
     for(const j of [q,q+1,q+n,q+n+1]){
@@ -187,8 +175,8 @@ function contacts(woodland){
     state.set(state.subarray(4,8),8);
     state[0]=Math.floor(eye.x/4)*4-32;
     state[1]=Math.floor(eye.z/4)*4-32;
-    const focus=woodland.focus;
-    state[4]=focus?.x||0;state[6]=focus?.z||0;state[7]=focus?.spec.body<.42?1:0;
+    // Share the exact portrait strength and ground height with WebGL.
+    foliageUniforms.animalEye.value.toArray(state,4);
     if(first){state.set(state.subarray(0,2),2);state.set(state.subarray(4,8),8);first=false;}
     let n=0;
     for(const a of woodland.life.animals){
@@ -214,7 +202,7 @@ function contacts(woodland){
 function stageLayout(device){
   const uniform={type:'uniform'},ro={type:'read-only-storage'},rw={type:'storage'};
   const fields=[{buffer:ro},{buffer:uniform},{texture:{sampleType:'uint'}},{texture:{}},{sampler:{}},
-    {buffer:rw},{buffer:ro},{buffer:rw},{buffer:rw},{buffer:rw},{buffer:rw}];
+    {buffer:rw},{buffer:ro},{buffer:rw},{buffer:rw},{buffer:rw},{buffer:rw},{texture:{}}];
   return device.createBindGroupLayout({label:'Meadow compute resources',
     entries:fields.map((f,binding)=>({...f,binding,visibility:GPUShaderStage.COMPUTE}))});
 }
@@ -269,6 +257,8 @@ export async function gpuPrairie({device,globals,code,land,woodland,ecology}){
   const {terrain,habitat}=survey(land,ecology,texture);
   const filter=device.createSampler({minFilter:'linear',magFilter:'linear',addressModeU:'repeat',addressModeV:'repeat'});
   const contact=contacts(woodland);
+  const colonies=meadowDrifts(land,ecology,woodland);
+  const grazing=texture('Pond seepage and grazing',colonies.field.n,'rg8unorm',colonies.field.data,2);
   const B=GPUBufferUsage;
   const atlas=upload(rows,B.STORAGE|B.COPY_DST,'Meadow species, bands and stream offsets');
   const params=buffer('Meadow animal activity',contact.bytes,B.UNIFORM|B.COPY_DST);
@@ -279,7 +269,7 @@ export async function gpuPrairie({device,globals,code,land,woodland,ecology}){
   const flights=buffer('Nectar routes and silk spans',visitors*visitorBytes,B.STORAGE|B.VERTEX);
   const bindings=tracks.map((current,i)=>bind(device,layout,[
     {buffer:atlas},{buffer:params},terrain,habitat,filter,{buffer:current},{buffer:tracks[1-i]},
-    {buffer:indirect},{buffer:plants},{buffer:stemsNearby},{buffer:flights}
+    {buffer:indirect},{buffer:plants},{buffer:stemsNearby},{buffer:flights},grazing
   ]));
   const slots=Array.from({length:batchCount},(_,i)=>({
     offset:ints[4*i]*(i<plantCount?rootBytes:visitorBytes),command:20*i
@@ -288,7 +278,26 @@ export async function gpuPrairie({device,globals,code,land,woodland,ecology}){
   function dispose(){for(const asset of assets)asset.destroy();}
   try{pipes=await ready;}catch(err){dispose();throw err;}
   let ping=0,enabled=false,visiting=false,profile=presets[3];
-  const bytes={r8unorm:1,rg8uint:2,rgba8unorm:4};
+  const bytes={r8unorm:1,rg8uint:2,rg8unorm:2,rgba8unorm:4};
+  let sourceCount=0,tileX,tileZ;
+  // Stream centres only when the camera moves to a different tile. Each
+  // recipe has its own stable identity independent of its new buffer slot.
+  function seedBanks(eye,changed){
+    const x=Math.floor(eye.x/8),z=Math.floor(eye.z/8);
+    if(!changed&&x===tileX&&z===tileZ)return;
+    tileX=x;tileZ=z;
+    const {rows,sourceOffset,ring}=profile;
+    let cursor=sourceOffset;
+    for(let j=z-ring;j<=z+ring;j++)for(let i=x-ring;i<=x+ring;i++){
+      for(const parcel of colonies.at(i,j)){
+        rows.set(parcel,cursor);
+        cursor+=8;
+      }
+    }
+    sourceCount=(cursor-sourceOffset)/8;
+    const start=changed?0:sourceOffset;
+    if(cursor>start)device.queue.writeBuffer(atlas,4*start,rows,start,cursor-start);
+  }
   let currentField,standalone,groundGroup;
   const stats={grassTypes:grasses.length,flowerTypes:flowers.length,meadowSites:0,meadowDraws:0,meadowMB:0};
   function update(frame){
@@ -301,13 +310,15 @@ export async function gpuPrairie({device,globals,code,land,woodland,ecology}){
       stats.meadowMB=Math.round(assets.reduce((total,a)=>total+(a.size??a.width*a.height*bytes[a.format]),0)/1048576);
     }
     const target=presets[frame.quality]||presets[3];
-    if(profile!==target){
-      profile=target;
-      device.queue.writeBuffer(atlas,0,profile.rows);
-    }
+    const changed=profile!==target;
+    profile=target;
     enabled=eye.y<404&&Math.abs(eye.x)<1502&&Math.abs(eye.z)<1502;
     visiting=enabled&&frame.hour>6.1&&frame.hour<17.95;
-    stats.meadowSites=enabled?profile.groups*64:0;
+    if(enabled)seedBanks(eye,changed);
+    else tileX=undefined;
+    if(changed&&!enabled)device.queue.writeBuffer(atlas,0,profile.rows,0,profile.sourceOffset);
+    stats.meadowSites=enabled?(profile.groups+sourceCount)*64:0;
+    stats.meadowDrifts=enabled?sourceCount:0;
     stats.meadowDraws=enabled?(visiting?batchCount:plantCount):0;
     device.queue.writeBuffer(params,0,contact.write(eye,profile.groups));
   }
@@ -319,7 +330,7 @@ export async function gpuPrairie({device,globals,code,land,woodland,ecology}){
     pass.dispatchWorkgroups(40,40);
     if(!enabled)return;
     pass.setPipeline(pipes.grow);
-    pass.dispatchWorkgroups(profile.groups+drifts.length);
+    pass.dispatchWorkgroups(profile.groups+sourceCount);
     if(visiting){
       pass.setPipeline(pipes.nectar);
       pass.dispatchWorkgroups(1,1,4);

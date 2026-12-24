@@ -70,7 +70,11 @@ export const flowers=[
   ['Harebell',.55,3,5,4.1,0xb7b1ed,0x68549b,.82,0x6951bb],
   ['Clustered bellflower',.68,3,5,5.4,0xaa8dda,0x694182,.96,0x452c87],
   ['Autumn hawkbit',.53,0,15,5,0xffe378,0xe09b1e,.24,0xf2b927],
-  ['Dwarf thistle',.43,2,22,6,0xb45189,0xa33b88,.38,0x782f6c]
+  ['Dwarf thistle',.43,2,22,6,0xb45189,0xa33b88,.38,0x782f6c],
+  ['Corn poppy',.82,4,4,9.8,0xf53a21,0x28201e,.41,0x491326],
+  ['Foxglove',1.24,5,5,5.5,0xda74ad,0xffebb4,.76,0x85264a],
+  ['Yellow flag iris',1.07,6,3,11,0xffe552,0xcb8024,.45,0x93510a],
+  ['Sea thrift',.48,7,5,6.3,0xf9b5cc,0xfddfa3,.3,0xc46197]
 ];
 
 function geometry(){
@@ -227,6 +231,110 @@ export function flower(i){
   const p=[.105,.92,.051],join=lerp(base,p,.76);
   stem(base,join,.0054,dark,green,4);
   stem(join,p,.0033,green,hue,2);
+  // Regional species have distinct silhouettes even before the flowers
+  // open. Keep the leading bloom at p for the nectar flight endpoints.
+  if(kind===4){
+    for(let j=0;j<5;j++){
+      const r=lerp(base,p,.16+j*.093),a=2.4*j;
+      const end=move(r,a,.14,.094);
+      stem(r,end,.0019,dark,green,1);
+      for(let b=-2;b<=2;b++){
+        blade(lerp(r,end,.29+.16*Math.abs(b)),a+b*.64,.081,.016,.029,.028,dark,hue,undefined,3);
+      }
+    }
+    // Broad, slightly crimped overlapping petals, a black basal blotch
+    // and a central ring of folded stamens.
+    for(let j=0;j<2;j++){
+      const q=j?move(p,3.3,.16,-.077):p;
+      if(j)stem(join,q,.0024,green,hue,2);
+      const r=.005*size*(j?.83:1),y=q[1];
+      for(let k=0;k<4;k++){
+        const a=1.57*k+2.7*j+.13*rnd();
+        let prev;
+        for(let v=0;v<=8;v++){
+          const u=(v-4)/4,t=a+u*.96,R=r*(1-.19*u*u);
+          const lift=R*(cup+.34*sin(t*2.1+j)+.1*sin(v*4.1));
+          const low=dot(move(q,t,.15*R,.001),lo,1,0,0,y);
+          dot(move(q,t,.58*R,.26*lift),shade(hi,.71+.18*rnd()),1,-.51*cos(t),-.51*sin(t),y);
+          dot(move(q,t,R,lift),shade(hi,.9+.2*rnd()),1,.52*cos(t),.52*sin(t),y);
+          if(v)for(let d=0;d<2;d++){
+            tri(prev+d,prev+1+d,low+d);tri(low+d,prev+1+d,low+1+d);
+          }
+          prev=low;
+        }
+      }
+      for(let k=0;k<13;k++){
+        const a=k*TAU/13,t=move(q,a,r*.21,r*.24);
+        tri(dot(q,heart,1),dot(t,heart,1),dot(move(q,a+.5,r*.21,r*.24),heart,1));
+        tri(dot(move(q,a,r*.32,r*.27),heart,1),dot(t,heart,1),dot(move(t,a+.71,.007),heart,1));
+      }
+    }
+  }else if(kind===5){
+    for(let j=0;j<9;j++){
+      const f=j/9;
+      blade(lerp(base,p,.045+.42*f),2.4*j,.225-.16*f,.041-.028*f,.083,.046,dark,hue,undefined);
+    }
+    // A one-sided raceme of tapered tubes. The lower lip is spotted,
+    // larger and curls past the bell, while the topmost buds stay closed.
+    for(let j=0;j<17;j++){
+      const q=lerp(p,base,.032*j),a=1.82*sin(2.4*j);
+      const s=.38+.64*Math.min(1,j*.22),w=.017*s;
+      const cap=move(q,a,.018*s,.006);
+      stem(q,cap,.0021,dark,green,1);
+      let ring;
+      for(let k=0;k<=4;k++){
+        const f=k/4,cen=move(cap,a,s*(.063*f-.018*f*f),-.041*s*f*f);
+        const rad=w*(.29+.75*Math.sin(2.21*f));
+        let first;
+        for(let b=0;b<8;b++){
+          const phase=TAU*b/8,u=cos(phase),v=sin(phase);
+          const tip=move(move(cen,a+PI*.5,u*rad),a,v*rad*f,v*rad*(1-f*.69)-(b===4&&k===4?.011*s:0));
+          const col=k===0?lo:k===4&&b>3&&b<7?pigment(0xffe1da):hi;
+          const id=dot(tip,shade(col,.85+.15*v),.95,cos(a+phase),sin(a+phase),q[1]);
+          first??=id;
+          if(k){
+            const c=(b+1)%8;
+            tri(ring+b,id,ring+c);tri(id,first+c,ring+c);
+          }
+        }
+        ring=first;
+      }
+      const lip=move(cap,a,.042*s,-.039*s);
+      for(let v=0;v<4;v++){
+        const t=move(move(lip,a,.009*s),a+PI*.5,w*(rnd()-.5)*1.23,.013*s*rnd());
+        tri(dot(t,lo,1),dot(move(t,a+PI*.5,.002*s),lo,1),dot(move(t,a-PI*.5,.002*s,.003*s),lo,1));
+      }
+    }
+  }else if(kind===6){
+    // Fans of sword leaves and alternating upright standards and falls.
+    for(let j=-4;j<=4;j++){
+      const a=.14*j+(j<0?PI:0);
+      blade(base,a,.05+.071*Math.abs(j),.024,.98-.12*Math.abs(j),.09,dark,hue,undefined,6);
+    }
+    for(let k=0;k<2;k++){
+      const q=k?move(p,4.2,.16,-.101):p;
+      if(k)stem(join,q,.0043,green,hue,3);
+      for(let j=0;j<3;j++){
+        const a=k+TAU*j/3;
+        blade(q,a,.061,.023,-.023,.029,lo,hi,q[1],6);
+        blade(q,a+.97,.025,.012,.054,.008,heart,hi,q[1],5);
+        blade(q,a,.034,.006,.022,.013,heart,hi,q[1],4);
+      }
+    }
+  }else if(kind===7){
+    for(let i=0;i<12;i++)blade(base,i*2.4,.23,.009,.14,.091,dark,green,undefined,3);
+    for(let i=0;i<27;i++){
+      const f=Math.sqrt((i+.2)/27),a=i*2.4,top=move(p,a,.047*f,.042*(1-f*f));
+      const c=dot(p,lo,1,0,0,p[1]),tip=dot(top,heart,1,0,0,p[1]);
+      for(let j=0;j<5;j++){
+        const t=TAU*j/5;
+        const v=dot(move(top,t,.012,.005),hi,1,.41*cos(t),.41*sin(t),p[1]);
+        const w=dot(move(top,t+1,.011,.006),shade(hi,.81+.19*rnd()),1,.41*cos(t),.41*sin(t),p[1]);
+        tri(tip,v,w);tri(c,v,w);
+      }
+    }
+  }
+  if(kind>=4)return finish();
   const leafCount=kind===1?4:7;
   for(let j=0;j<leafCount;j++){
     const root=lerp(base,p,.11+j*.094);

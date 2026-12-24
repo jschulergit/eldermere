@@ -1,5 +1,6 @@
 import {species,sq,generator} from './ranges.js';
 import {populationGrid} from './populationGrid.js';
+import {marginFamilies} from './wildMargins.js';
 import {viewerResponse,approaches,blockedStep} from './personalSpace.js';
 
 const {abs,sin,cos,atan2,hypot,min,max,PI}=Math;
@@ -11,7 +12,7 @@ const turn=(a,heading,dt)=>{
   a.yaw+=atan2(sin(diff),cos(diff))*min(1,dt*(a.speed>3?13:8));
 };
 
-export function createLife(nav,land,survey){
+export function createLife(nav,land,survey,ecology){
   const random=generator(270322),pick=array=>array[(random()*array.length)|0];
   const records=[],groups=[],stats={paths:0,failed:0,chases:0,startles:0};
   const {region,x,z,cell}=nav,ground=land.heightAt;
@@ -38,7 +39,7 @@ export function createLife(nav,land,survey){
       const variant=range.field?(i%6===0?'male':i%4===3?'young':'female'):
         i>=2&&i%3!==1&&type!=='squirrel'?'young':i%2?'female':'male';
       const scale=(variant==='young'?.61:variant==='female'?.94:1.07)*(.91+.16*random());
-      const origin=range.field?range.grazing[i]:nearby(base,2,9,range.component,group.roster);
+      const origin=range.grazing?.[i]??nearby(base,2,9,range.component,group.roster);
       const r={id:records.length,range,species:type,group,variant,scale,seed:1+(random()*1e8|0),spec:species[type],
         x:origin.x,z:origin.z,y:ground(origin.x,origin.z),yaw:random()*tau,live:null};
       group.roster.push(r);records.push(r);
@@ -55,6 +56,7 @@ export function createLife(nav,land,survey){
   for(const [i,r] of (survey.fields||[]).entries()){
     group(r,i%2===0?'goat':'deer',min(r.grazing.length,12+(i*3+5)%7),r.home);
   }
+  if(ecology)marginFamilies(nav,land,ecology,survey,groups,group);
   function spawn(r){
     const rng=generator(r.seed),{id,range,species,group,variant,scale,seed,spec,x,y,z,yaw}=r;
     const a={id,range,species,group,variant,scale,seed,spec,x,y,z,yaw,speed:0,phase:rng()*3,
@@ -65,6 +67,11 @@ export function createLife(nav,land,survey){
     group.members.push(a);
     if(r.saved){
       Object.assign(a,r.saved);r.saved=null;
+    }else if(r.lookout){
+      // A brief watchful pause on first waking. Never interrupt a route,
+      // replay the pose on observation, or override an approaching threat.
+      a.state='alert';a.duration=7+rng()*4;
+      if(species==='fox')a.cool=now+a.duration;
     }else if(range.field){
       a.thirst*=.65;a.hunger*=.76;
       if(rng()<.72){a.state='graze';a.duration=2+rng()*9;}

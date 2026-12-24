@@ -146,6 +146,7 @@ export function distantFauna(scene,land){
     mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
     mesh.frustumCulled=false;mesh.count=0;mesh.visible=false;
     mesh.castShadow=mesh.receiveShadow=true;mesh.customDepthMaterial=depth;
+    mesh.userData.members=[];
     mesh.name='Distant '+species+' · '+variant;scene.add(mesh);
     const record={mesh,motion,paint};
     batches.push(record);
@@ -156,12 +157,13 @@ export function distantFauna(scene,land){
     byType[species]={female:base,male:species==='goat'||species==='deer'?batch(species,'male'):base,
       young:species==='goat'||species==='boar'?batch(species,'young'):base};
   }
-  function begin(){for(const {mesh} of batches)mesh.count=0;}
+  function begin(){for(const {mesh} of batches){mesh.count=0;mesh.userData.members.length=0;}}
   function add(a,clock){
     const {species,variant,scale,yaw,state,seed,x,y,z}=a;
     const {mesh,motion,paint}=byType[species][variant];
     if(mesh.count>=capacity)return;
     const index=mesh.count++,H=heights[species],l=H*scale*.49;
+    mesh.userData.members.push(a);
     const dx=sin(yaw)*l,dz=cos(yaw)*l;
     const forward=(height(x+dx,z+dz)-height(x-dx,z-dz))/(2*l);
     const side=(height(x+dz,z-dx)-height(x-dz,z+dx))/(2*l);

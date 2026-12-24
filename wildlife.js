@@ -37,7 +37,14 @@ function animal(species, capacity, group) {
     }
   }
   if (butterfly) {
-    lathe(0,[[-.028,0,.0004,.0004],[-.009,0,.003,.003],[.009,0,.004,.004],[.015,0,.001,.001]],5,0x38251f,0x4f4132)
+    lathe(0,[[-.028,0,.0004,.0004],[-.009,0,.003,.003],[.009,0,.004,.004],[.015,0,.001,.001]],8,0x38251f,0x4f4132)
+    for(const side of [-1,1]){
+      const j=vertex(.001*side,.002,.011,0x251918)
+      vertex(.0017*side,.002,.011,0x251918)
+      vertex(.011*side,.008,.026,0x34241a)
+      vertex(.0119*side,.008,.026,0x34241a)
+      quad(j,j+1,j+2,j+3,side)
+    }
     for (const side of [-1,1]) {
       const center = vertex(.002*side,.001,0,0x402719,side)
       const border = [[3,9],[26,24],[47,33],[58,30],[61,21],[55,11],[43,3],[31,-3],
@@ -62,13 +69,22 @@ function animal(species, capacity, group) {
     const back = small ? 0x202934 : 0xb4bdc3, breast = small ? 0xdbc49f : 0xf5f2e9
     const flight = small ? 0x31343c : 0xd0d5d8, ink = 0x252832
     lathe(0,[[-.274,.0,.002,.002],[-.175,0,.041,.041],[-.052,0,.074,.073],
-      [.054,-.008,.078,.084],[.138,0,.065,.068],[.2,.024,.042,.041],[.235,.034,.002,.002]],10,back,breast)
+      [.054,-.008,.078,.084],[.138,0,.065,.068],[.2,.024,.042,.041],[.235,.034,.002,.002]],18,back,breast)
     lathe(0,[[.134,.032,.01,.012],[.176,.042,.05,.05],[.22,.042,.055,.053],
-      [.252,.041,.036,.036],[.264,.038,.002,.002]],10,small?ink:breast,small?0xb35532:breast)
+      [.252,.041,.036,.036],[.264,.038,.002,.002]],16,small?ink:breast,small?0xb35532:breast)
     lathe(0,[[.244,.034,.028,.018],[.282,.032,.014,.012],[small ? .291 : .338,.022,.001,.002]],
       6,small?ink:0xe9a332,small?ink:0xd07d23)
     for (const side of [-1,1]) {
-      lathe(.05*side,[[.214,.053,.001,.001],[.222,.053,.006,.007],[.229,.053,.001,.001]],5,ink,ink)
+      lathe(.05*side,[[.214,.053,.001,.001],[.222,.053,.006,.007],[.229,.053,.001,.001]],10,ink,ink)
+      // Pale, overlapping scapulars sit on the mantle behind the shoulder.
+      for(let j=0;j<5;j++){
+        const off=(.011+.012*j)*side,high=.075-.00135*j*j
+        const tip=vertex(off,high-.029,-.215+.014*j,small?flight:0x909fa7)
+        vertex(off-.009,high,-.061,back)
+        vertex(off+.009,high,-.061,back)
+        vertex(off,high+.006,.025,back)
+        quad(tip,tip+1,tip+2,tip+3)
+      }
       const end = small ? -.526 : -.34
       const tail = vertex(0,0,-.123,back)
       vertex(side*.039,.002,-.155,back)
@@ -93,6 +109,21 @@ function animal(species, capacity, group) {
           quad(prev+1,v+1,prev+2,v+2,side)
         }
         prev=v
+      }
+      // Separate tapered primaries follow the same wrist as the flight
+      // surface. Shorter, tightly packed secondaries run into the body.
+      for(let j=1;j<span.length-1;j++){
+        const [x,,edge]=span[j],next=span[j+1]
+        const winglet=x>.43,fan=winglet?.087:.049
+        const col=small||x>.61?ink:0xc1cdd2
+        const start=vertex(x*side,.017,edge+.025,col,side)
+        vertex(next[0]*side,.017,next[2]+.025,col,side)
+        const mid=x+(next[0]-x)*.59
+        vertex((mid-.017)*side,.014,edge-fan*.61,col,side)
+        vertex((mid+.024)*side,.013,edge-fan*.69,col,side)
+        vertex((mid+.026)*side,.009,edge-fan,small?ink:x>.63?0xe8edf1:0xabb6c1,side)
+        quad(start,start+1,start+2,start+3,side)
+        index.push(start+2,start+3,start+4)
       }
     }
   }
@@ -147,8 +178,8 @@ function finish(batch) {
   batch.beat.needsUpdate = true
 }
 
-function soar(group) {
-  const gulls = animal('Gulls',12,group), swallows = animal('Swallows',10,group)
+function soar(group,surfaceAt,habitat) {
+  const gulls = animal('Gulls',84,group), swallows = animal('Swallows',112,group)
   const paths = []
   function flock(batch, count, x,z,rx,rz,altitude,speed,start) {
     for (let i=0; i<count; ++i) {
@@ -163,6 +194,32 @@ function soar(group) {
   flock(swallows,3, -124,-102, 86,96, 90, -12.7, 2.2)
   flock(swallows,3, -32,39, 43,62, 36, 10.4, .95)
   flock(swallows,2, 309,146, 58,65, 99, -11.5, 3.8)
+  // Draw loose coastal circuits and feeding flights from the same banks
+  // and pastures that passed the habitat survey. Sample the terrain under
+  // each arc before placing it, so a headland cannot cut through the flock.
+  function circuits(batch,sites,spacing,limit){
+    const coastal=batch===gulls
+    const used=paths.filter(p=>p.batch===batch)
+    for(const {x,z,id} of sites){
+      if(used.length>=limit)break
+      if(used.some(p=>(x-p.x)**2+(z-p.z)**2<spacing*spacing))continue
+      const angle=(id*.618034%1)*TAU,rx=(coastal?69:29)+11*cos(angle),rz=(coastal?51:23)+8*sin(angle)
+      let top=0
+      for(let i=0;i<40;i++){
+        const a=i*TAU/40
+        for(const radius of [.87,1,1.13]){
+          const sample=surfaceAt(x+radius*rx*cos(a),z+radius*rz*sin(a))
+          top=Math.max(top,sample?.y??0)
+        }
+      }
+      flock(batch,2+(id%3),x,z,rx,rz,top+(coastal?22:13),(id%2?-1:1)*(coastal?11:12.5),angle)
+      used.push({x,z})
+    }
+  }
+  if(habitat){
+    circuits(gulls,habitat.banks,420,27)
+    circuits(swallows,habitat.fields.map(r=>r.home),265,33)
+  }
   const matrix = new THREE.Matrix4(), pos = new THREE.Vector3(), forward = new THREE.Vector3()
   const up = new THREE.Vector3(), right = new THREE.Vector3(), vertical = new THREE.Vector3(0,1,0)
   return (camera,t,daylight) => {
@@ -171,13 +228,15 @@ function soar(group) {
       const small = p.batch===swallows
       const a = p.angle + t*p.rate, b = a*2+p.phase, c = 3*a+p.phase
       pos.set(p.x+p.rx*cos(a)+4*sin(b),p.y+3.4*sin(b)+1.6*cos(c),p.z+p.rz*sin(a)+3*cos(c))
-      if (pos.distanceToSquared(camera.position) > (small ? 420**2 : 940**2)) continue
+      const distance=pos.distanceTo(camera.position),limit=small?420:940
+      if(distance>=limit)continue
       forward.set(-p.rx*sin(a)+8*cos(b), 6.8*cos(b)-4.8*sin(c), p.rz*cos(a)-9*sin(c))
       forward.multiplyScalar(Math.sign(p.rate)).normalize()
       const bank = Math.sign(p.rate)*(.14+.072*sin(b)+(small ? .14 : 0)) + .039*sin(.9*t+p.phase)
       right.crossVectors(vertical,forward).normalize().applyAxisAngle(forward,bank)
       up.crossVectors(forward,right)
-      matrix.makeBasis(right,up,forward).scale(up.setScalar(daylight*((small ? .32 : 1.02)+.024*cos(p.phase))))
+      const visibility=daylight*(1-smoothstep(distance,.78*limit,limit))
+      matrix.makeBasis(right,up,forward).scale(up.setScalar(visibility*((small ? .32 : 1.02)+.024*cos(p.phase))))
       matrix.setPosition(pos)
       const bursts = smoothstep(sin((small ? 2.2 : .96)*t+p.phase),small ? -.2 : .36,.97)
       const rhythm = t*(small?34:18.4)+p.phase*6+sin(a)
@@ -388,13 +447,13 @@ function fireflies(group,surfaceAt) {
   }
 }
 
-export function createWildlife(scene,surfaceAt) {
+export function createWildlife(scene,surfaceAt,habitat) {
   const group = new THREE.Group()
   group.name = 'Wildlife'
   scene.add(group)
   const daylight = new THREE.Group()
   group.add(daylight)
-  const birds = soar(daylight), meadow = nearGround(daylight,surfaceAt)
+  const birds = soar(daylight,surfaceAt,habitat), meadow = nearGround(daylight,surfaceAt)
   const dusk = fireflies(group,surfaceAt)
   return {update(timeSeconds,night,camera) {
     if (timeSeconds?.isCamera) [timeSeconds,night,camera]=[night,0,timeSeconds]

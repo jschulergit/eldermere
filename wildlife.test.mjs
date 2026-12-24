@@ -42,6 +42,29 @@ test('A* respects obstacles, unreachable components and the search budget',()=>{
   assert.ok(!grid.walkable(100,500));
 });
 
+test('Small groups at forest edges keep dry routes to water and food without displacing the original herds',()=>{
+  const sample=createLife(grid,land,habitat,ecology);
+  const baseline=createLife(grid,land,habitat);
+  assert.equal(sample.samples.stags.id,baseline.samples.stags.id);
+  assert.deepEqual(sample.records.slice(0,baseline.records.length).map(a=>[a.species,a.x,a.z,a.seed]),
+    baseline.records.map(a=>[a.species,a.x,a.z,a.seed]));
+  const families=sample.groups.filter(g=>g.range.margin);
+  assert.ok(families.length>0);
+  for(const family of families){
+    const r=family.range;
+    assert.ok(r.water.length&&r.berries.length);
+    assert.ok(r.grazing.length>=family.roster.length);
+    for(const point of [...r.water,...r.berries,...r.grazing]){
+      assert.equal(grid.region[point.id],r.component);
+      assert.ok(grid.route(r.home.id,point.id).length);
+    }
+    sample.update(0,r.home,12);
+    assert.ok(family.roster.every(a=>a.live));
+  }
+  sample.update(0,{x:0,y:1700,z:0},12);
+  assert.equal(sample.animals.length,0);
+});
+
 test('Ponds cut the terrain, close the wet A* cells and retain dry, reachable shores',()=>{
   const n=2049,h=new Uint16Array(n*n).fill(128*(64+8));
   const meadow={h,trees:[],trailAt:()=>0,heightAt(x,z){

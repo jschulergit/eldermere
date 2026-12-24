@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {fieldFeatures,orbits} from './fieldFeatures.js';
 import {lightField} from './lamps.js';
 import {groom,groomed} from './pelage.js';
 import {hart,hasHart,hartPigment,hartTint} from './hart.js';
@@ -64,16 +65,22 @@ function releaseForm(geo){
     if(forms.size<=12)break;
   }
 }
+function formKey(species,seed,variant){
+ const n=species==='deer'?3:traits[species][0].length;
+ return species+'-'+variant+'-'+(seed%n)+(species==='goat'?'-'+((seed>>>3)%6):'');
+}
+export const cachedCoat=a=>forms.has(formKey(a.species,a.seed,a.variant));
 export function makeBeast(species,seed,variant,cinematic=false){
  const deer=species==='deer',fox=species==='fox',rabbit=species==='rabbit',boar=species==='boar',squirrel=species==='squirrel';
  const young=variant==='young',buck=deer&&variant==='male',small=rabbit||squirrel,goat=species==='goat';
  const [palette,belly,dorsal,H,hip,shoulder,stance,ny,nz,bindY,bindZ,L,drop,earH]=traits[species];
  const red=cinematic&&deer&&hasHart,hy=red?1.305:bindY,hz=red?1.109:bindZ;
  const field=cinematic&&hasCoat(species);
- const cacheKey=species+'-'+variant+'-'+(seed%(deer?3:palette.length))+(goat?'-'+((seed>>>3)%6):'');
+ const cacheKey=formKey(species,seed,variant);
  let rng=seed>>>0;
  const random=()=>((rng=Math.imul(1664525,rng)+1013904223>>>0)/4294967296);
  const offset=random()*TAU;
+ const cached=cinematic&&forms.get(cacheKey);
  const coat=deer?new T.Color(...hartPigment(buck,young)).multiplyScalar(.89*hartTint(seed)).getHex():
    young&&boar?0xa4612e:palette[Math.abs(seed)%palette.length|0];
  const billy=goat&&variant==='male',pattern=goat?(seed>>>3)%6:0;
@@ -110,6 +117,7 @@ export function makeBeast(species,seed,variant,cinematic=false){
  // Sweep ellipses around a piecewise backbone, using a transported normal
  // frame for bends in antlers, neck, brush and limbs.
  function tube(b,c,rows,n=12,fuzz=0){
+   if(cached)return;
    let right=new T.Vector3(1,0,0);
    for(let k=0;k<rows.length;k++){
      const [x,y,z,w,h=w,part=b,to,blend]=rows[k];
@@ -128,6 +136,7 @@ export function makeBeast(species,seed,variant,cinematic=false){
    }
  }
  function egg(b,c,x,y,z,w,h,d,n=8){
+   if(cached)return;
    const rows=[];
    const m=max(4,Math.ceil(n*.62));
    for(let j=0;j<=m;j++){
@@ -204,18 +213,25 @@ export function makeBeast(species,seed,variant,cinematic=false){
    profiles.map(([z,y,w,h])=>[0,hy+y*L,hz+z*L,w*L,h*L]),18,.024);
  const jaw=bone(head,'Jaw',0,hy-.2*L,hz+.29*L);
  const chin=goat&&!young?bone(head,'Beard',0,hy-.129,hz+.216):null;
- face(boar?dorsal:belly,0,-D-.077,.679,mw*.917,.099,.267,10,jaw);
+ if(!field)face(boar?dorsal:belly,0,-D-.077,.679,mw*.917,.099,.267,10,jaw);
  const noseStart=pos.length/3;
- face(boar?0x6d4740:rabbit?0xa56555:goat?0x5a4440:ink,0,-D+.035,.982,mw*.87,boar?.126:.073,boar?.082:.065,cinematic?22:12);
+ if(!field)face(boar?0x6d4740:rabbit?0xa56555:goat?0x5a4440:ink,0,-D+.035,.982,mw*.87,boar?.126:.073,boar?.082:.065,cinematic?22:12);
  region(noseStart,1);
  for(const s of sides){
+   if(field){
+     const [x,y,z]=orbits[species];
+     const b=bone(head,'Orbit '+s,s*x*L,hy+y*L,hz+z*L);
+     const e=bone(head,'Ear '+s,s*wid*L*.595,hy+wid*L*.581,hz-.011*L);
+     eyes.push({b,s});ears.push({e,s});
+     continue;
+   }
    if(boar||deer||goat)face(ink,s*mw*.39,-D+.049,1.041,.028,.038,.015,7);
    const ex=wid*.706,ey=small?.056:.046,ez=.368;
    const eye=small?.088:fox?.067:goat?.076:deer?.063:.047;
    const orb=bone(head,'Orbit '+s,red?s*.095:s*ex*L,hy+(red?.012:ey*L),hz+(red?.115:(ez+.03)*L));
    eyes.push({b:orb,s});
    const eyeStart=pos.length/3;
-   if(!field)face(boar?dorsal:fox?0x6c341c:small?0x866048:0xbf9860,s*ex,ey,ez,eye*.915,eye*1.28,eye*1.51);
+   face(boar?dorsal:fox?0x6c341c:small?0x866048:0xbf9860,s*ex,ey,ez,eye*.915,eye*1.28,eye*1.51);
    face(ink,s*(ex+.014),ey,ez+.017,eye*.962,eye,eye*1.238);
    face(fox?0xdb8e31:goat?0xdbab51:0x80502d,s*(ex+eye*.41),ey,ez+.038,eye*.916,eye*.831,eye*.967);
    if(goat)face(ink,s*(ex+eye*1.194),ey,ez+.037,eye*.245,eye*.252,eye*.765);
@@ -225,23 +241,11 @@ export function makeBeast(species,seed,variant,cinematic=false){
      region(eyeStart,1);
      for(let j=eyeStart;j<pos.length/3;j++)skin[4*j]=orb.id;
    }
-   if(field){
-     const blackLid=0x2e2018;
-     for(const side of [-1,1]){
-       const rim=[];
-       for(let j=0;j<=13;j++){
-         const a=j*PI/13;
-         rim.push([s*(ex+eye*(.38+.43*sin(a)))*L,hy+(ey+side*eye*.854*sin(a))*L,
-           hz+(ez+.041+eye*1.033*cos(a))*L,eye*L*(.082+.124*sin(a))]);
-       }
-       tube(head,side>0?blackLid:0x664831,rim,7);
-     }
-   }
-   if(fox&&!field){
+   if(fox){
      face(warm,s*.255,-.136,.182,.134,.129,.219);
      face(dorsal,s*.221,-.051,.491,.05,.086,.081);
    }
-   if(!boar&&!field)face(fox||small||goat?ivory:0x936449,s*mw*.565,-D-.024,.827,mw*.714,.078,.138);
+   if(!boar)face(fox||small||goat?ivory:0x936449,s*mw*.565,-D-.024,.827,mw*.714,.078,.138);
    if(boar&&variant!=='young'){
      const size=variant==='male'?1:.66;
      tube(head,0xffdfa1,[[.146,-.391,.73,.044],[.225,-.339,.788,.043],[.267,-.254,.8,.032],
@@ -269,24 +273,28 @@ export function makeBeast(species,seed,variant,cinematic=false){
    const rings=young?6:billy?25:17;
    for(const side of sides){
      const path=[];
-     for(let j=0;j<=rings;j++){
-       const t=j/rings;
-       const width=(billy?.044:young?.019:.03)*(1-t)**.61*(j%2?.928:1.037);
+     const count=field?rings*3:rings;
+     for(let j=0;j<=count;j++){
+       const t=j/count;
+       const groove=field?.98+.038*cos(t*rings*TAU):j%2?.928:1.037;
+       const width=(billy?.044:young?.019:.03)*(1-t)**.61*groove;
        path.push([side*(.045+scale*(.064*t+.116*t*t)),hy+.074+scale*(.691*t-.423*t*t),
          hz+.029-scale*(.127*t+.393*t*t),width,width*1.19]);
      }
-     tube(head,(j,s)=>[j%2?0xa18a68:0xc8b191,0x493d34,clamp((j/rings)**2.4-.06*s)],path,10,.043);
+     tube(head,(j,s)=>[j%(field?3:2)?0x927b60:0xb29c7f,0x493d34,clamp((j/count)**2.4-.06*s)],path,field?22:10,.043);
    }
    region(hornStart,3);
    if(!young){
      const length=(billy?.223:.082)*(.85+.22*random());
      const beard=pattern===0||pattern===5?dorsal:pattern===3?0xe9d4be:coat;
-     for(let j=0;j<9;j++){
-       const x=(j-4)*.009,Y=hy-.129,Z=hz+.206+random()*.017;
-       const h=length*(.82+random()*.18-.044*abs(j-4));
+     for(let j=0;j<(field?86:9);j++){
+       const u=field?8*random()-4:j-4;
+       const x=u*.009,Y=hy-.129,Z=hz+.206+random()*(field?.043:.017);
+       const r=field?.002+random()*.0038:.013;
+       const h=length*(.82+random()*.18-.044*abs(u));
        tube(chin,[beard,dorsal,.19*random()],[
-         [x,Y,Z,.013],[x*.89,Y-.32*h,Z-.013,.011],
-         [x*.74,Y-.74*h,Z-.019,.007],[x*.48+.007*(random()-.5),Y-h,Z-.046,0]],5);
+         [x,Y,Z,r],[x*.89,Y-.32*h,Z-.013,r*.89],
+         [x*.74,Y-.74*h,Z-.019,r*.51],[x*.48+.016*(random()-.5),Y-h,Z-.046,0]],5);
      }
    }
  }
@@ -305,7 +313,7 @@ export function makeBeast(species,seed,variant,cinematic=false){
  }
  const tailPath=deer?[[.989,-.641,.047],[.929,-.714,.06],[.856,-.727,.041],[.806,-.742,0]]:
    goat?[[.689,-.424,.029],[.731,-.503,.036],[.798,-.557,.041],[.842,-.583,.03],[.869,-.603,.021],[.909,-.62,0]]:
-   fox?[[.344,-.282,.053],[.313,-.385,.071],[.247,-.469,.083],[.224,-.553,.084],[.229,-.65,.079],[.259,-.737,.057],[.317,-.852,0]]:
+   fox?[[.344,-.282,.053],[.313,-.385,.071],[.247,-.483,.088],[.212,-.588,.092],[.199,-.711,.086],[.213,-.814,.063],[.263,-.932,0]]:
    squirrel?[[.094,-.085,.021],[.135,-.138,.034],[.215,-.157,.051],[.281,-.153,.061],[.342,-.113,.057],[.368,-.055,.041],[.357,.005,0]]:
    rabbit?[[.139,-.185,.022],[.15,-.223,.045],[.174,-.259,.036],[.206,-.275,0]]:
    [[.632,-.494,.018],[.59,-.619,.014],[.462,-.656,.013],[.374,-.646,.015],[.31,-.674,.025],[.269,-.711,0]];
@@ -321,8 +329,12 @@ export function makeBeast(species,seed,variant,cinematic=false){
      brush.push([0,sample(0),sample(1),sample(2),sample(2)*1.11,tail,tip,clamp((j-.5)/4)]);
    }
  }
- tube(tail,(k,s,t)=>fox&&k>=10||rabbit||goat&&s>.22?ivory:boar?dorsal:[coat,dorsal,clamp(t*.56)],
-   brush,18,squirrel?.106:.123);
+ tube(tail,(k,s,t)=>{
+   if(field&&fox)return k<8?[coat,dorsal,.31+.26*s]:[0x70331b,0xe4d5b5,clamp((k-8)*.65+.19*t+.26*s)];
+   if(field&&squirrel)return [coat,0xbf8f61,clamp((.48+.49*t)*.69+.28*s)];
+   if(field&&rabbit)return [ivory,dorsal,clamp(.22-s*.94)];
+   return fox&&k>=10||rabbit||goat&&s>.22?ivory:boar?dorsal:[coat,dorsal,clamp(t*.56)];
+ },brush,field?30:18,field?.059:squirrel?.106:.123);
  // Cloven hooves, black stockings, white paws, and a continuous skin
  // across each stifle, hock and metatarsal.
  const footH=H*(small?.145:fox?.101:boar?.082:.071);
@@ -346,42 +358,94 @@ export function makeBeast(species,seed,variant,cinematic=false){
      limb(k,.456,.536,.714,h,.24),limb(h,.31,.384,.482,k,.22),limb(h,.273,.397,.451),
      limb(f,.163,.286,.394,h,.39),limb(f,footH/H,.37,.38),limb(f,footH/H*.61,0,0)
    ],10);
+   if(field&&small&&!front){
+     // The haunch can pivot all the way back during sitting. Keep the
+     // curved hock connected to the plantar pad throughout that rotation.
+     const shank=(j,u)=>[coat,belly,clamp(.14+.17*u)];
+     tube(c,shank,[limb(c,.692,.73,1.05,body,.61),limb(c,.602,1.18,1.42,k,.61),
+       limb(k,.521,1.09,1.28),limb(k,.419,.81,1.02,h,.48),limb(h,.273,.628,.941),
+       limb(h,.221,.572,.733,f,.43),limb(f,.145,.56,.691),limb(f,.122,0,0)],16);
+   }
+   if(field&&small&&front){
+     tube(c,(j,u,t)=>[coat,belly,clamp(.189-.217*s*t+.178*u-.064*(j>4))],[
+       limb(c,.793,.661,.784,body,.62),
+       limb(c,.709,1,1.04),limb(c,.61,.941,.978,k,.445),
+       limb(k,.521,.712,.777),limb(k,.406,.623,.715,h,.46),
+       limb(h,.273,.53,.583),limb(h,.181,.537,.511,f,.52),
+       limb(f,.145,.461,.512),limb(f,.128,0,0)
+     ],17);
+   }
    const toes=pos.length/3;
-   if(goat){
+   if(field&&(goat||boar)){
+     for(const t of sides){
+       const w=footH*(boar?.334:.289),L=footH*(boar?.984:.863);
+       const shape=[[-.68,.67,0,.02],[-.534,.671,.833,.453],[-.267,.646,1.03,.61],
+         [.21,.558,1,.538],[.692,.417,.902,.412],[.936,.267,.61,.262],[1.03,.187,0,0]];
+       tube(f,(i,u)=>[0x201b19,0x66503f,clamp(.53+.481*u-i*.058)],
+        shape.map(([v,y,r,h])=>[x+t*w*(1.04-.098*v),footH*y,z+v*L,w*r,footH*h]),14);
+       tube(f,0x423229,[[x+t*w,1.54*footH,z-L*.26,w*.52],
+          [x+t*w,1.379*footH,z-L*.44,w*.49],[x+t*w,1.133*footH,z-L*.625,0]],9);
+     }
+   }else if(goat){
      for(const t of sides)egg(f,0x332720,x+t*.017,footH*.586,z+.013,.016,footH*.584,.044,8);
      egg(f,0x48352c,x,footH*.932,z-.014,.026,footH*.469,.025,7);
    }else if(boar||deer){
      for(const t of sides)egg(f,0x332c27,x+t*.021,footH*.627,z+.016,.024,footH*.621,.061,8);
      egg(f,dorsal,x,footH*.921,z-.027,.033,footH*.446,.032,7);
+   }else if(field){
+     const w=thick*(fox?.596:squirrel?.629:.554);
+     const L=thick*(front?(fox?.942:.794):fox?.958:rabbit?1.601:1.402);
+     const paw=fox?0x2d211b:coat;
+     const shade=fox?0x211514:rabbit?0xb49d82:0x9c5230;
+     const padY=footH*(front?.579:.501);
+     const pelt=(j,u)=>[paw,shade,clamp(.32-.57*u+.22*j/11)];
+     egg(f,pelt,x,padY,z+L*.356,w,padY*.96,L,14);
+     egg(f,pelt,x,footH*.942,z,w*.95,footH*.552,L*.454,14);
+     const digits=squirrel&&!front?5:4;
+     for(let j=0;j<digits;j++){
+       const d=(2*j+1-digits)/digits;
+       const zz=z+L*(1.272-.26*d*d),xx=x+d*w;
+       egg(f,pelt,xx,.346*footH,zz,w*.331,footH*.328,L*(squirrel?.462:.341),10);
+     }
+     const nails=pos.length/3;
+     if(fox||squirrel)egg(f,0x463228,x,footH*.148,z+L*.561,w*.71,footH*.135,L*.552,11);
+     for(let j=0;j<digits;j++){
+       const d=(2*j+1-digits)/digits,zz=z+L*((squirrel?1.441:1.329)-.26*d*d),xx=x+d*w;
+       tube(f,fox?0x272120:0x735435,[
+         [xx,.391*footH,zz+L*.087,w*.092],[xx,.311*footH,zz+L*.259,w*.089],
+         [xx,.054*footH,zz+L*.411,0]],7);
+     }
+     region(nails,4);
    }else{
      const pw=thick*(fox?.612:.583),len=(front||fox?1.13:1.84)*thick;
      const paw=fox?black:rabbit?0x937355:0x7a371e;
-     egg(f,paw,x,footH*.544,z+len*.442,pw,footH*.539,len,field?14:8);
+     egg(f,paw,x,footH*.544,z+len*.442,pw,footH*.539,len,8);
      for(let j=-1;j<=1;j++){
        const zz=z+len*(1.343-.12*abs(j)),xx=x+j*pw*.52;
-       egg(f,fox?ink:rabbit?0x9b8068:0x8c572f,xx,footH*.358,zz,pw*.386,footH*.31,len*.294,field?10:6);
-       if(field)tube(f,fox?0x29221b:0x6f533b,[
-         [xx,.39*footH,zz+len*.077,pw*.114],[xx,.28*footH,zz+len*.26,pw*.117],
-         [xx,.066*footH,zz+len*.42,0]],6);
+       egg(f,fox?ink:rabbit?0x9b8068:0x8c572f,xx,footH*.358,zz,pw*.386,footH*.31,len*.294,6);
      }
    }
-   region(toes,4);
+   if(!field||boar||goat)region(toes,4);
  }
  // A lifted acorn follows the paws into the seated gnawing pose.
  const nut=squirrel?bone(body,'Acorn',0,0,0):null;
  if(nut){
-   egg(nut,0xb48039,0,0,0,.013,.019,.013,9);
-   egg(nut,0x5f3919,0,-.012,0,.014,.009,.014,9);
+   const kernel=pos.length/3;
+   egg(nut,0x996132,0,0,0,.013,.019,.013,field?18:9);
+   egg(nut,0x5f3919,0,-.012,0,.014,.009,.014,field?18:9);
    tube(nut,0x664725,[[0,-.018,0,.002],[.004,-.024,0,.001]],5);
+   if(field)region(kernel,4);
  }
  const makeGeometry=()=>{
- const config={young,buck,seed,ears,head,body,neck,jaw,tail,tip,legs,eyes,vertex,egg,tube,types,skin,
+ const config={young,buck,variant,seed,ears,head,body,neck,jaw,tail,tip,legs,eyes,vertex,egg,tube,types,skin,
    weight,pos,rgb,idx,hy,hz,ny,nz,H,deer,species};
  if(red){
    pos.length=rgb.length=idx.length=types.length=skin.length=weight.length=0;
    hart(config);
  }else if(field){
-   fieldCoat(config,{hip,shoulder,coat,belly,dorsal,L,drop,pattern,mark});
+   const paint={hip,shoulder,coat,belly,dorsal,L,drop,pattern,mark,earH,random};
+   fieldCoat(config,paint);
+   fieldFeatures(config,paint);
  }
  const geo=new T.BufferGeometry();
  // Finer underfur for the small species, keeping noise stable when posed.
@@ -402,11 +466,15 @@ export function makeBeast(species,seed,variant,cinematic=false){
  }
  return geo;
  };
- const geo=cinematic&&forms.has(cacheKey)?forms.get(cacheKey):makeGeometry();
+ const geo=cached||makeGeometry();
  // Drop intermediate loft arrays once their typed GPU buffers are built.
  pos.length=rgb.length=skin.length=weight.length=idx.length=types.length=0;
  if(cinematic)retainForm(cacheKey,geo);
  const mesh=new T.SkinnedMesh(geo,cinematic?groomed:pelts);mesh.name=species;
+ if(field){
+   const radius=orbits[species][3]*L;
+   mesh.userData.orbitRadii=[radius,radius,radius];
+ }
  mesh.add(body.b);mesh.bind(new T.Skeleton(bones));
  mesh.boundingSphere=new T.Sphere(new T.Vector3(0,H*.727,0),H*2.49);
  mesh.castShadow=mesh.receiveShadow=true;
@@ -451,8 +519,8 @@ export function makeBeast(species,seed,variant,cinematic=false){
    const folded=liesDown?rest*rest*(3-2*rest):0;
    const crouch=rest*(small?.036:fox?.113:.029)+stalk*.121+lower*(boar?.061:fox?.081:.034)+.195*wallow+folded*(deer?.469:.382);
    // Hindquarters rise first and forelegs unfold under the brisket.
-   const tilt=sit*(squirrel?-.912:-.64)+.047*rapid*bounce*moving+.034*lower+.27*folded*(1-folded);
-   const bodyLift=H*(rise-crouch+.017*leap+.007*sin(3*t))+sit*(-hip)*.941;
+   const tilt=sit*(squirrel?-.871:-.754)+.047*rapid*bounce*moving+.034*lower+.27*folded*(1-folded);
+   const bodyLift=H*(rise-crouch+.017*leap+.007*sin(3*t))+sit*(-hip)*.868;
    body.b.position.y=bodyLift+leap*H*.867;
    body.b.rotation.x=tilt;
    body.b.rotation.z=wallow*.166*sin(t*2.61)+.014*sin(t*1.289)*(1-moving)+.029*moving*bounce;
@@ -482,7 +550,7 @@ export function makeBeast(species,seed,variant,cinematic=false){
    for(const {e,s} of ears){
      const twitch=max(0,sin(3.71*t+s*2))**12;
      e.b.rotation.set((red?-.61+.16*sin(t*1.74+s):0)-.214*rest-.69*moving*(small?1:.45)+.161*twitch,
-       s*(red?.22+.25*sin(t*1.812+s):-.302),
+       s*(red?.22+.25*sin(t*1.812+s):field?.063+.304*sin(t*1.814+s):-.302),
        -s*((red?.732:deer?.926:goat?1.283:boar?.741:fox?.331:.203)+.14*twitch-.144*look));
    }
    tail.b.rotation.set(squirrel?.88*sit-.711*moving+.14*pulse:fox?.18*pulse:deer?-.18*look:goat?.166*sin(t*5)-.32*rest:.037*sin(t*6),
@@ -501,15 +569,15 @@ export function makeBeast(species,seed,variant,cinematic=false){
      const footY=footH+H*(swingHeight*moving*(boar?.123:small?.138:.141+.112*bound)+.632*leap);
      const y=c.y*cos(tilt)-c.z*sin(tilt)+body.b.position.y;
      const z=c.z*cos(tilt)+c.y*sin(tilt);
-   const Z=c.z+offsetZ+(front?1:-1)*H*(.099*rest+.277*leap)+H*(front?-.181:.169)*sit+(front?gnaw*.028:0)
+   const Z=c.z+offsetZ+(front?1:-1)*H*(.099*rest+.277*leap)+H*(front?(rabbit?-.077:-.141):.189)*sit+(front?gnaw*.033:0)
      +folded*H*(front?-.215:.331)+.043*s*H*(1-moving)*(1-folded);
    const terrainY=max(-H*.20,min(H*.22,groundY(c.x,Z)));
-   const Y=footY+terrainY+(front?sit*H*1.149+gnaw*(.005*chew-.022):0)-c.x*sin(body.b.rotation.z);
+   const Y=footY+terrainY+(front?sit*H*.693+gnaw*(.005*chew+.026):0)-c.x*sin(body.b.rotation.z);
      // Move the hock back on the hind limb, then solve the two upper
      // segments in the sagittal plane. Feet plant during the support stroke.
      const sign=front?-1:1;
-     const ankleZ=Z-sign*H*((front?.017:small?.132:.093)+.061*swingHeight*moving+.053*rest+folded*.151);
-     const ankleY=Y+max(.004,(y-Y)*(front?.354:.293))*(1-.66*folded);
+     const ankleZ=Z-sign*H*((front?.017:small?.132:.093)+.061*swingHeight*moving+.053*rest+folded*.151)-(front?sit*.132*H:0);
+     const ankleY=Y+max(.004,(y-Y)*(front?.354:.293))*(1-.66*folded)+(front?.047*H*sit:0);
      const dy=y-ankleY,dz=ankleZ-z,len=max(.001,hypot(dy,dz));
      const boundKnee=front?.099:small?.16:.158;
      const bow=sign*min(H*boundKnee,sqrt(max(.000123*H*H,((front?.202:small?.276:.247)*H)**2-.25*len*len)));
@@ -531,10 +599,10 @@ export function makeBeast(species,seed,variant,cinematic=false){
        h.b.scale.z=1+.17*folded;
      }
      const sole=groundAt&&!a.climb?atan2(groundY(f.x,Z-.05)-groundY(f.x,Z+.05),.1):0;
-     anchor(f,Y,Z,(front?sit*(-.442):0)+max(-.5,min(.5,sole))*(1-swingHeight*moving));
+     anchor(f,Y,Z,(front?sit*1.141-gnaw*1.571:0)+max(-.5,min(.5,sole))*(1-swingHeight*moving));
      if(front){
-       f.b.position.x=f.x*(1-.393*gnaw);
-       h.b.position.x=h.x*(1-.277*gnaw);
+       f.b.position.x=f.x*(1-.213*sit-.242*gnaw);
+       h.b.position.x=h.x*(1-.091*sit-.207*gnaw);
        if(nut){
          anchor(nut,Y+.015,Z+.024,.291);
          nut.b.scale.setScalar(max(.0001,gnaw));

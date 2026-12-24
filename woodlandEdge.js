@@ -1,6 +1,7 @@
 import * as T from 'three';
 import {weavePlants,plantShadows} from './foliage.js';
 import {stream} from './pasturePlants.js';
+import {nearbyTrees,orderedInstances} from './woodlandFlora.js';
 
 const {PI,sin,cos,min,max,floor,abs,hypot}=Math,turn=2.39996323;
 const lerp=(p,q,t)=>p.map((v,i)=>v+(q[i]-v)*t);
@@ -202,7 +203,7 @@ function build(seed,kind,H,narrow){
 // Existing tree exclusion cells contain small dry shoulders outside the
 // physical trunks. Only those portions of the cells are eligible for new
 // woody growth. Reserve the animal spurs, the roads and the pond margins.
-export function woodlandEdge(scene,land,woodland,trees){
+export function woodlandEdge(scene,land,woodland,trees,ecology){
   const group=new T.Group();
   group.name='Woodland margins';
   group.visible=false;
@@ -215,8 +216,8 @@ export function woodlandEdge(scene,land,woodland,trees){
     }),{fade:[115,146]}));
     const bark=new T.MeshStandardMaterial({...trees.oakBark,vertexColors:true,
       normalScale:new T.Vector2(.84,.84),roughness:.87,side:T.DoubleSide});
-    function instance(geo,material,title){
-      const obj=new T.InstancedMesh(geo,material,92);
+    function instance(geo,material,title,capacity){
+      const obj=new T.InstancedMesh(geo,material,capacity);
       obj.count=0;obj.name=title;
       obj.castShadow=obj.receiveShadow=true;
       obj.instanceMatrix.setUsage(T.DynamicDrawUsage);
@@ -226,9 +227,11 @@ export function woodlandEdge(scene,land,woodland,trees){
     }
     batches=[['pine',13,true],['pine',11,false],['shrub',2.1],['oak',5.2],['snag',6]].map(([kind,H,narrow],index)=>{
       const {wood,leaf}=build(4537219+375*index,kind,H,narrow);
-      const meshes=[instance(wood,bark,kind+' · trunks and branches')];
-      if(leaf)meshes.push(instance(leaf,mats[kind==='pine'?0:1],kind+' · sprays'));
-      return {meshes,H,list:[]};
+      wood.deleteAttribute('plantFlex'); // Branches use opaque bark shading, never leaf transmission.
+      const capacity=kind==='shrub'?168:92;
+      const meshes=[instance(wood,bark,kind+' · trunks and branches',capacity)];
+      if(leaf)meshes.push(instance(leaf,mats[kind==='pine'?0:1],kind+' · sprays',capacity));
+      return {meshes,H,capacity,list:[],slots:[]};
     });
     const rot=new T.Quaternion(),matrix=new T.Matrix4(),axis=new T.Vector3(0,1,0),vec=new T.Vector3();
     const clear=new Map(),key=(x,z)=>floor(x/5)+floor(z/5)*1024;
@@ -242,12 +245,12 @@ export function woodlandEdge(scene,land,woodland,trees){
       for(let i=0;i<=t.d;i+=.45)reserve(t.x+t.dx*i,t.z+t.dz*i,.74);
     }
     for(const t of woodland.habitat.foods)reserve(t.x,t.z,1.35);
-    for(const r of woodland.habitat.ranges){
+    for(const r of [...woodland.habitat.ranges,...woodland.habitat.fields]){
       for(const t of r.trees)for(let i=0;i<t.d;i+=.61)reserve(t.x+t.dx*i,t.z+t.dz*i,.39);
       for(const t of r.water)for(let i=0;i<t.d;i+=.64)reserve(t.x+t.dx*i,t.z+t.dz*i,.51);
     }
     const rand=stream(891067);
-    function sow(x,z,id,h,yaw,featured=false){
+    function sow(x,z,id,h,yaw,hue=1){
       if(nav.walkable(x,z)||land.trailAt(x,z)>.05||land.pondLevelAt(x,z))return false;
       if(!nav.open(x,z,min(.49,.18+h*.019)))return false;
       const y=land.heightAt(x,z);
@@ -266,7 +269,7 @@ export function woodlandEdge(scene,land,woodland,trees){
       rot.setFromAxisAngle(axis,yaw);
       matrix.makeRotationFromQuaternion(rot).scale(vec.set(scale*aspect,scale,scale*aspect));
       matrix.setPosition(x,offset-.032,z);
-      locations.push({x,z,y,id,matrix:matrix.clone(),featured,scale});
+      locations.push({x,z,y,id,matrix:matrix.clone(),hue});
       reserve(x,z,.54+h*.038);
       return true;
     }
@@ -283,21 +286,30 @@ export function woodlandEdge(scene,land,woodland,trees){
     ];
     for(const [x,z,id,h] of scenes)for(let i=0;i<30;i++){
       const a=rand()*PI*2,L=.79+.37*rand();
-      if(sow(x+L*cos(a),z+L*sin(a),id,h,rand()*PI*2,true))break;
+      if(sow(x+L*cos(a),z+L*sin(a),id,h,rand()*PI*2))break;
     }
-    // Regeneration along mature stand margins. Avoid built districts.
+    // Dry, open canopies recruit spindly pines; young oaks and mixed
+    // brush thicken sheltered margins. A patchy field breaks up the line
+    // of parent trees. nav.open excludes built districts individually.
+    const site={};
     for(const t of land.trees){
-      if(t.h<6||t.y<2||t.y>119||rand()>.22||land.trailAt(t.x,t.z)>.02)continue;
-      if(hypot(t.x,t.z)<255||hypot(t.x+196,t.z-805)<72)continue;
-      const id=rand()<.13?4:rand()<.62?2:t.type==='pine'?1:3;
-      const h=batches[id].H*(.43+.64*rand());
-      for(let j=0;j<4;j++){
+      if(t.h<6||t.y<2||t.y>126||land.trailAt(t.x,t.z)>.02)continue;
+      if(hypot(t.x+196,t.z-805)<72)continue;
+      const {moisture,sun,slope,altitude}=ecology.sample(t.x,t.z,site);
+      const drift=sin(.12*t.x+.069*t.z)+cos(.082*t.z-.039*t.x);
+      const density=.20+.23*moisture+.24*sun+.103*drift-.12*slope;
+      if(rand()>density*(hypot(t.x,t.z)<205?.48:1))continue;
+      const pine=t.type==='pine'||rand()<.43*altitude;
+      const id=rand()<.064+.08*slope?4:rand()<.53+.26*moisture?2:pine?(rand()<.37?0:1):3;
+      const h=batches[id].H*(.39+.52*rand()+.14*sun-.075*altitude);
+      const hue=.81+.32*rand()+.15*(.5-moisture);
+      for(let j=0;j<5;j++){
         const a=rand()*2*PI,d=1.1+1.24*rand();
-        if(sow(t.x+cos(a)*d,t.z+sin(a)*d,id,h,rand()*2*PI))break;
+        if(sow(t.x+cos(a)*d,t.z+sin(a)*d,id,h,rand()*2*PI,hue))break;
       }
     }
   }
-  const mx=new T.Matrix4(),v=new T.Vector3();
+  const mx=new T.Matrix4(),v=new T.Vector3(),tint=new T.Color();
   return (camera,clock,quality)=>{
     group.visible=quality===3;
     if(!group.visible)return;
@@ -306,23 +318,25 @@ export function woodlandEdge(scene,land,woodland,trees){
     if(last.distanceToSquared(eye)<.69)return;
     last.copy(eye);
     for(const b of batches)b.list.length=0;
-    for(const t of locations){
-      const d2=(t.x-eye.x)**2+(t.z-eye.z)**2+(t.y-eye.y)**2;
-      if(d2>151**2)continue;
+    nearbyTrees(locations,eye,151,(t,i,d2)=>{
       t.d2=d2;batches[t.id].list.push(t);
-    }
-    for(const {list,meshes} of batches){
-      if(list.length>92)list.sort((a,b)=>a.d2-b.d2);
-      const n=min(92,list.length);
+    });
+    for(const {list,slots,capacity,meshes} of batches){
+      const n=orderedInstances(list,slots,capacity);
+      const range=list.length>capacity?Math.sqrt(list[n].d2):151;
       for(let k=0;k<n;k++){
-        const t=list[k];
-        const scale=1-.998*T.MathUtils.smoothstep(Math.sqrt(t.d2),123,151);
+        const t=slots[k];
+        const scale=1-.998*T.MathUtils.smoothstep(Math.sqrt(t.d2),range*.81,range);
         mx.copy(t.matrix).scale(v.set(scale,scale,scale));
         for(const obj of meshes)obj.setMatrixAt(k,mx);
+        if(meshes[1])meshes[1].setColorAt(k,tint.setRGB(t.hue,1,2-t.hue));
       }
       for(const obj of meshes){
         obj.count=n;obj.visible=n>0;
-        if(n){obj.instanceMatrix.needsUpdate=true;obj.computeBoundingSphere();}
+        if(n){
+          if(obj.instanceColor)obj.instanceColor.needsUpdate=true;
+          obj.instanceMatrix.needsUpdate=true;obj.computeBoundingSphere();
+        }
       }
     }
   };

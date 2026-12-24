@@ -58,6 +58,8 @@ Press **0** to start beside an old oak. Hold **Z** and use **A** or **D** to mov
 
 ## Wildlife
 
+Under **M → Wildlife**, choose **Portrait** for a 39° lens that follows individual animals, or **Wide follow** to use your flight lens. Select a species to find one of its residents. The camera follows the animal when it moves. The selected animal keeps its full sculpt, coat and facial animation on every graphics preset.
+
 Press **M** and choose **Wildlife**. Select [Goat herd](http://127.0.0.1:4196/#herd) or [Deer herd](http://127.0.0.1:4196/#stags) for a view across a whole pasture. Bright dots show active animals. Dim dots mark the last positions of animals in unloaded areas. Select either kind to visit. The map lists the population of each species and the number currently active nearby.
 
 Press **V** for an individual close-up, then press it again to switch animals. The arrows change species. **H** hides the controls. The normal observer camera is silent. In the low Cinematic view, passing herd members give the camera a little room. Use movement keys, arrow keys or a mouse drag to take control. Hold **Z** to approach slowly. When you get within about eight feet at ground level, the animal steps back just far enough to give you about ten feet of room. Other herd members keep grazing. Animals ignore feeding, hunting and social routes that would bring them closer to a nearby viewer. **Escape** returns to Crown Vale.
@@ -81,7 +83,7 @@ The simulation builds a 1,025 × 1,025 navigation grid with 2.5-metre spacing fr
 
 ### Nearby wildlife
 
-The islands have 82 woodland territories and 59 pastures. Each pasture has 12–18 goats or deer. The animals choose separate grazing spots, take turns at watering sites and return to their herd. Time of day, hunger, thirst, fatigue, curiosity and nearby threats affect their decisions.
+The islands have 82 principal woodland territories and 59 large pastures, each with 12–18 goats or deer. Another 55 smaller groups live at meadow edges, around wet woodland and on higher slopes. Together they bring the population to 1,866 mammals. Animals choose separate grazing spots, take turns at watering sites and return to their herd. Time of day, hunger, thirst, fatigue, curiosity and nearby threats affect their decisions.
 
 The viewer splits the world into 80-metre squares for wildlife loading. Both thresholds use the shortest distance from the camera to the section's terrain bounds. A section loads within 156 metres and stays active until you move beyond 192 metres. This leaves a 36-metre margin when you turn around near an edge or corner. Height counts too, so flying high enough lets all the wildlife sleep.
 
@@ -113,6 +115,8 @@ Press **M** and choose one of the eight **Flora** views. The arrows beside the v
 | [Lily Bank](http://127.0.0.1:4196/#lilies) | Pink and white water lilies, duckweed, irises, cattails, rushes and willow branches over the river |
 | [Meadow Pond](http://127.0.0.1:4196/#pond) | Cattails and irises in the shallows, with the trees reflected across the water |
 | [Deer Pond](http://127.0.0.1:4196/#deerpond) | A view from the lily pads toward the herd. Press **P** to see how animals walk around the water. |
+| [Fireweed](http://127.0.0.1:4196/?cinematic#fireweed) | Pink spikes on a bright grassy clearing at the woodland edge. |
+| [Bilberry Wood](http://127.0.0.1:4196/?cinematic#bilberry) | Fruiting bilberries, fallen timber and a shady bank. |
 | [Rose Walk](http://127.0.0.1:4196/#roses) | Roses outside the Priory and a grape pergola leading to beds of vegetables, herbs and flowers. Follow the path to the red maple |
 | [Orchard](http://127.0.0.1:4196/#orchard) | Apple and pear trees, fallen fruit and cottage window boxes |
 | [Fallen Oak](http://127.0.0.1:4196/#woodland) | Bracket fungi, mushrooms, moss, pinecones, leaves and twigs in a clearing surrounded by foxgloves, ferns and bluebells |
@@ -158,7 +162,9 @@ Scene settings shows frame rate, render resolution, altitude, depth mode and the
 - **Auto** starts with a resolution budget and adjusts it using sustained frame rates. On slower systems it also reduces the cost of geometry, reflections, shadows and postprocessing.
 - **High** uses detailed vegetation, reflections and ambient occlusion.
 - **Ultra** extends the range of detailed vegetation and rocks and increases reflection and shadow resolution.
-- **Cinematic** adds high-resolution shadows, volumetric light, a screen-space diffuse bounce, temporal antialiasing, ground displacement, detailed animals and meadow plants. The camera meters the scene and adapts to changes in brightness. Look for fine hairs along the stag’s neck, grass bending around resting animals and ripples as they drink. Watched deer retain the detailed model in every preset. Performance, High and Ultra use that model on up to two, four and eight nearby deer respectively.
+- **Cinematic** adds high-resolution shadows, volumetric light, a screen-space diffuse bounce, temporal antialiasing, ground displacement, detailed animals and meadow plants. The camera meters the scene and adapts to changes in brightness. Look for fine hairs along the stag’s neck, grass bending around resting animals and ripples as they drink.
+
+Every preset uses the full model for the animal you follow and for all mammals within six metres of the camera. A large animal in the frame also gets priority when you zoom in. The detailed model stays active out to eight metres to avoid repeated switches. Performance, High and Ultra normally budget three, six and twelve detailed animals respectively, expanding that budget as needed for close encounters. Cinematic streams full coats throughout the individual animation range.
 - **Performance** uses a smaller render target, draws fine plant geometry over a shorter distance and skips multisampling and the heavier postprocessing passes.
 
 All modes try a 32-bit floating-point depth buffer. The viewer uses reversed Z when the browser also exposes clip control. Otherwise it uses standard Z, with a 24-bit fallback if the driver rejects 32-bit depth. The camera adjusts its clipping range with altitude and proximity to buildings. The browser's default canvas depth can differ from the depth buffer used to render the landscape.

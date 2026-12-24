@@ -58,7 +58,9 @@ async function run(){
     url.searchParams.set('vt',budget.value);
     if(el('timings').checked)url.searchParams.set('stats','');else url.searchParams.delete('stats');
     if(el('quality').value==='3')url.searchParams.set('cinematic','');else url.searchParams.delete('cinematic');
-    if(camera.userData.meadowFocus)url.hash='showcase';
+    if(woodland.showcase)url.hash='showcase';
+    else if(woodland.panorama)url.hash=woodland.focus.species==='goat'?'herd':'stags';
+    else if(woodland.focus)url.hash=woodland.focus.species;
     location.assign(url);
   };
   budget.disabled=!gpu;
@@ -122,15 +124,15 @@ async function run(){
   const church=createChurch(scene);
   const harbour=createHarbour(scene,land.heightAt,keep.wood);
   const margins=fields(scene,land,ecology);
-  const wildlife=createWildlife(scene,land.surfaceAt);
   const [maps,sky]=await Promise.all([groundWait,skyWait,trees.ready,keep.ready,church.ready,texturesReady()]);
   await stage(66,'Tracing the waterways');
   const rocks=createRocks(scene,land,{maps});
   await stage(71,'Finding woodland trails');
   const woodland=createWoodland(scene,land,ecology,rocks);
+  const wildlife=createWildlife(scene,land.surfaceAt,woodland.habitat);
   const ground=terrain(scene,land,maps,trees.oakBark);
   const imprints=tracks(scene,land,woodland),timber=forestFloor(scene,land,woodland);
-  const edge=woodlandEdge(scene,land,woodland,trees);
+  const edge=woodlandEdge(scene,land,woodland,trees,ecology);
   const meadow=gpu?null:createMeadow(scene,woodlandFloor(woodland.surfaceAt),ecology);
   const prairie=gpu?null:createPrairie(scene,land,woodlandFloor(woodland.surfaceAt),ecology,woodland);
   const gusts=gpu?null:createGusts(scene,land);
@@ -139,7 +141,7 @@ async function run(){
   const gardens=createGardens(scene,land);
   const roses=createRoses(scene,land);
   const planters=createPlanters(scene,land,keep);
-  const underwood=createUnderwood(scene,land,trees.oakBark);
+  const underwood=createUnderwood(scene,land,trees.oakBark,woodland,ecology);
   if(buffers.reversed){
     const seen=new Set();
     scene.traverse(o=>{
@@ -242,7 +244,7 @@ async function run(){
     roses.update(camera);
     planters.update(camera);
     residents.update(camera,clock,night);
-    underwood.update(camera,cinematic);
+    underwood.update(camera,cinematic,quality);
     if(!warming){
       edge(camera,clock,quality);
       timber(camera,cinematic);

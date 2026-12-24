@@ -1,18 +1,20 @@
+import {flowers,grasses} from './pasturePlants.js';
+const firstVisitor=10+flowers.length;
 // GPU generated instancing. The world lattice is indexed in metres, not
 // camera space. Cells leaving and re-entering the view regrow identically.
 export const germination=`
 struct MeadowAtlas {
   // x = first instance in the corresponding stream, y = capacity
-  batches:array<vec4u,45>,
+  batches:array<vec4u,${firstVisitor+3}>,
   // xy = first workgroup, number across. zw = density and nominal reach
   lattice:array<vec4f,8>,
   // x = start of reduction, y = width multiplier, z = retained fraction
   fades:array<vec4f,8>,
   // botanical dimensions, then colour/seed shape for each grass
-  grasses:array<vec4f,24>,
-  florets:array<vec4f,32>,
-  // A few seed sources near the well-grazed hollow of Deer Pond
-  sources:array<vec4f,48>
+  grasses:array<vec4f,${grasses.length}>,
+  florets:array<vec4f,${flowers.length}>,
+  // Two vec4s per nearby colony, with world-space identity and habit
+  sources:array<vec4f>
 }
 struct MeadowFrame {
   origins:vec4f,
@@ -60,6 +62,7 @@ struct MeadowFlight {
 @group(1) @binding(8) var<storage,read_write> pasture:array<MeadowRoot>;
 @group(1) @binding(9) var<storage,read_write> nectar:array<MeadowFlower>;
 @group(1) @binding(10) var<storage,read_write> meadowVisits:array<MeadowFlight>;
+@group(1) @binding(11) var meadowSeepage:texture_2d<f32>;
 
 
 fn meadowHash(raw:u32)->u32{
@@ -80,7 +83,7 @@ fn meadowSeed(site:vec2i,k:u32)->u32{
 @compute @workgroup_size(8,8)
 fn tendMeadow(@builtin(global_invocation_id) id:vec3u){
   let k=id.x+320u*id.y;
-  if(k<45u){atomicStore(&meadowDraws[k].instances,0u);}
+  if(k<${firstVisitor+3}u){atomicStore(&meadowDraws[k].instances,0u);}
   if(k<4096u){nectar[k].root=vec4f(0.);}
   let old=vec2i(id.xy)+vec2i(round((season.origins.xy-season.origins.zw)*5.));
   let rawDt=g.eye.w-g.lastEye.w;
@@ -146,12 +149,19 @@ fn meadowBend(root:vec4f,eye:vec4f,focus:vec4f,lod:vec2f,prior:bool)->vec4f{
   var hit=vec4f(0.);
   if(all(abs(offset.xz)<vec2f(37.))){hit=meadowPress(root.xz,prior);}
   var crush=max(.86*hit.z,.97*hit.w);
+  var push=hit.xy*.69+vec2f(.17,.12)*hit.w;
   if(focus.w>0.){
     let path=focus.xz-eye.xz;
     let t=clamp(-dot(offset.xz,path)/max(dot(path,path),.00001),0.,1.);
-    crush=max(crush,.89*(1.-smoothstep(.17,.49,length(offset.xz+path*t))));
+    let side=-offset.xz-path*t;
+    let radius=.24+.53*t;
+    let clearance=mix(eye.y,focus.y,t)-root.y;
+    let tall=1.-smoothstep(.28,.99,clearance/max(.08,root.w));
+    let mask=focus.w*tall*(1.-smoothstep(radius,radius+.68,length(side)));
+    push+=side*(mask*.51);
+    crush=max(crush,.965*mask);
   }
-  return vec4f(hit.xy*.69+vec2f(.17,.12)*hit.w,crush,fade);
+  return vec4f(push,crush,fade);
 }
 fn meadowTop(root:vec4f,turn:vec2f,bend:vec4f,wind:vec2f,offset:f32)->vec4f{
   let arm=vec2f(turn.x*.105-turn.y*.051,turn.y*.105+turn.x*.051);
@@ -220,8 +230,9 @@ fn growMeadow(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_id) l
     source=meadow.sources[2u*n];
     crop=meadow.sources[2u*n+1u];
     if(i>=u32(crop.y)){return;}
-    seed=meadowHash(n*171733u+i);
+    seed=meadowHash(u32(crop.z)*171733u+i);
     band=select(7u,6u,crop.x<0.);
+    if(crop.w<.5&&meadowRoll(seed+99u)>meadow.fades[band].w){return;}
     let a=f32(i)*2.4+meadowRoll(seed);
     let r=source.z*sqrt((f32(i)+meadowRoll(seed+1u))/crop.y);
     xz=source.xy+vec2f(cos(a),sin(a))*r;
@@ -246,7 +257,7 @@ fn growMeadow(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_id) l
   let flatDistance=distance(xz,g.eye.xz);
   if(flatDistance>lattice.w*1.05){return;}
   let ground=textureLoad(meadowLand,vec2i(xz*.8+1024.5),0);
-  if(ground.x<5u){return;}
+  if(ground.x<5u||((flower||ear)&&(ground.y&1u)!=0u)){return;}
   let surface=soilHeight(xz);
   if(surface<.35||surface>180.){return;}
   let groundY=surface-select(.036,.009,band==5u);
@@ -260,8 +271,11 @@ fn growMeadow(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_id) l
   let visible=meadowOpen(pos+vec3f(0.,.40,0.),select(.86,1.19,band>=6u));
   if(!visible&&!feed){return;}
 
-  let ecology=textureSampleLevel(habitats,habitatFilter,(xz*.2+256.5)/513.,0.);
-  let tint=f32(ground.y)/255.;
+  var ecology=textureSampleLevel(habitats,habitatFilter,(xz*.2+256.5)/513.,0.);
+  let field=textureSampleLevel(meadowSeepage,habitatFilter,(xz*.4+512.5)/1025.,0.).xy;
+  ecology.x=max(ecology.x,.94*field.x);
+  ecology.z=max(ecology.z,field.x);
+  let tint=f32(ground.y>>1u)/127.;
   let x=xz.x;
   let z=xz.y;
   let open=smoothstep(.24,.74,ecology.y);
@@ -269,9 +283,11 @@ fn growMeadow(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_id) l
   let island=sin(x*.192+z*.301+sin(x*.347)*1.2)+.81*cos(z*.344-x*.152);
   let drift=sin(x*.921+z*.38+island*1.6)+.91*cos(x*.561-z*.806)+.61*sin(x*2.1-z*1.52);
   let low=smoothstep(-2.25,-.38,drift+.74*island);
-  let canopy=clamp((.43+.64*open+.19*pond)*(1.-.76*ecology.w-.54*clamp(surface/150.,0.,1.)),0.,1.);
+  let growth=max(pond,smoothstep(.26,.72,ecology.y)*(.68+.32*low));
+  let canopy=clamp((.43+.64*open+.19*growth)*(1.-.76*ecology.w-.54*clamp(surface/150.,0.,1.)),0.,1.);
   let density=min(1.,f32(ground.x)*(1.30/255.))*canopy*(.51+.57*low);
-  let bite=pond*(1.-smoothstep(.73,3.52,length((xz+vec2f(197.2,-814.41))*vec2f(.91,.72))));
+  let graze=field.y*(1.-pond);
+  let bite=max(graze,pond*(1.-smoothstep(.73,3.52,length((xz+vec2f(197.2,-814.41))*vec2f(.91,.72)))));
   if(!planted){
     let gate=meadowRoll(seed+3u);
     if(flower){
@@ -289,22 +305,35 @@ fn growMeadow(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_id) l
   var width=1.;
   var arch=1.;
   if(planted){
-    if(ground.x<44u){return;}
+    if(ground.x<44u||(crop.w<.5&&graze>.8)){return;}
     if(ear){
       let i=lane.x+8u*lane.y;
       kind=select(6u,7u,i%4u==0u);
       dry=select(1.14,.96,i%3u==0u);
       height=source.w*(.81+meadowRoll(seed+3u)*.24);
       value=.87;
+      if(crop.w<.5){
+        kind=6u+u32(-crop.x-2.);
+        dry=clamp(.96+.22*meadowRoll(seed+5u)-.59*ecology.x,.28,1.12);
+        value=.89+.19*meadowRoll(seed+6u);
+      }
     }else{
       kind=10u+u32(crop.x);
       height=source.w*(.76+meadowRoll(seed+3u)*.39);
-      value=.96;
+      value=select(.87+.24*meadowRoll(seed+6u),.96,crop.w>.5);
     }
   }else if(flower){
     let r=.5+.186*sin(.486*x+.35*z)+.21*cos(.671*z-.89*x)+.096*sin(x*1.74+2.3*z);
     let mixSeed=select(r+.049*meadowRoll(seed+6u),meadowRoll(seed+7u),meadowRoll(seed+8u)<.16);
-    let species=meadowFlower(clamp(mixSeed,0.,.9999),ecology,pond>.51&&meadowRoll(seed+9u)>.09);
+    var species=meadowFlower(clamp(mixSeed,0.,.9999),ecology,pond>.51&&meadowRoll(seed+9u)>.09);
+    // Some regional blooms also join the nectar lattice, where their
+    // wind-deformed tops are available to butterflies and bees.
+    if(pond<.2&&meadowRoll(seed+12u)<.21){
+      if(surface<11.&&ecology.z>.53&&field.x<.1&&length(xz)>530.){species=35u;}
+      else if(ecology.x>.69){species=34u;}
+      else if(ecology.y<.46){species=33u;}
+      else if(tint>.49||ecology.x<.29){species=32u;}
+    }
     height=meadow.florets[species].x*(.72+.32*meadowRoll(seed+10u))*(1.-.42*bite);
     value=.89+meadowRoll(seed+11u)*.21;
     kind=10u+species;
@@ -318,7 +347,7 @@ fn growMeadow(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_id) l
     let brome=.38*sin(.79*x+.413*z+.85*cos(x*.5-z*.61))+.32*sin(z*1.11-.43*x)+.21*sin(x*1.48+.71*z);
     let maturity=fract(form.w*.25)*4.;
     dry=clamp(.49*maturity+.36*tint+.34*(.46-ecology.x)+.11*island+.081*drift+(meadowRoll(seed+8u)-.5)*.27,0.,1.);
-    dry=clamp(dry+pond*.155+.48*brome-.154*pond*smoothstep(.33,.75,cos(x*1.2-z*.62)),0.,1.);
+    dry=clamp(dry+growth*.155+.48*brome-.154*growth*smoothstep(.33,.75,cos(x*1.2-z*.62))-.2*graze,0.,1.);
     if(ear){
       kind=6u+u32(form.w*.25);
       height=min(1.07,.29+.91*height);
@@ -375,7 +404,7 @@ fn gatherNectar(@builtin(global_invocation_id) id:vec3u){
     if(separation>.25&&separation<select(3.25,.86,web)){b=blossom;break;}
   }
   if(b.root.w<=0.){return;}
-  let slot=meadowSlot(42u+kind);
+  let slot=meadowSlot(${firstVisitor}u+kind);
   if(slot==0xffffffffu){return;}
   meadowVisits[slot]=MeadowFlight(a.tip,b.tip,a.prior,b.prior,a.root,b.root,
     vec4f(.082+.097*meadowRoll(seed+45u),meadowRoll(seed+51u),f32(kind),1.-g.sun.w));

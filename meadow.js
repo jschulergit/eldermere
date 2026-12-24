@@ -1,3 +1,4 @@
+import {sightlineGLSL} from './meadowDrifts.js';
 import * as THREE from 'three'
 import { addHerbs } from './botany.js'
 import { foliageUniforms,windGLSL,lightGLSL } from './foliage.js'
@@ -176,7 +177,7 @@ function foliageMaterial() {
   m.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, foliageUniforms,traceUniforms)
     const varyings='varying vec3 vFescueRest; varying vec2 vFescueLight;\n'
-    shader.vertexShader = windGLSL + traceGLSL + 'uniform vec4 animalEye;\n' + varyings + shader.vertexShader.replace('#include <common>', `
+    shader.vertexShader = windGLSL + traceGLSL + 'uniform vec4 animalEye; uniform float elderCinema;\n' + sightlineGLSL + varyings + shader.vertexShader.replace('#include <common>', `
       #include <common>
       attribute vec4 rootSize;
       attribute vec4 rotationColor;
@@ -213,19 +214,15 @@ function foliageMaterial() {
       if(trackFrame.w>.0){
         // In the showcase meadow the seed bank is supplied by the longer
         // sward. Preserve authored wildflowers and woodland beds elsewhere.
-        open*=smoothstep(44.,76.,length(rootSize.xz-vec2(-200.,810.)));
+        if(elderCinema>.5)open*=smoothstep(44.,76.,length(rootSize.xz-vec2(-200.,810.)));
         vec4 contact=readTracks(rootSize.xz);
         sprig.y*=1.-max(.83*contact.z,.91*contact.w);
         sprig.xz+=contact.xy*.32*tip;
       }
       // Bend foreground blades along the animal camera's short sightline.
-      if(animalEye.w>.0){
-        vec2 view=animalEye.xz-elderEye.xz;
-        vec2 delta=rootSize.xz-elderEye.xz;
-        float segment=clamp(dot(delta,view)/max(.01,dot(view,view)),0.,1.);
-        float space=smoothstep(.14,.44,length(delta-segment*view));
-        sprig.y*=mix(.18,1.,space);
-      }
+      vec3 clearance=animalClearance(rootSize);
+      sprig.y*=1.-clearance.z;
+      sprig.xz+=clearance.xy*tip;
       vec3 transformed = rootSize.xyz + sprig * (rootSize.w * open);
     `)
     shader.fragmentShader = lightGLSL + varyings + shader.fragmentShader.replace('#include <normal_fragment_begin>', `

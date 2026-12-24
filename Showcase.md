@@ -1,4 +1,8 @@
-# Deer Pond • Cinematic build plan
+# Deer Pond and the island wildlife
+
+The six [wildlife views](Guide.md#wildlife) use the same tracking, terrain contact and coat detail throughout the island. Visit the [western stag](http://127.0.0.1:4196/?cinematic#deer) and [goat pasture](http://127.0.0.1:4196/?cinematic#goat), then use **V** to follow another individual. **C** returns to Deer Pond.
+
+The 55 smaller habitats in `wildMargins.js` extend the population by 139 animals. They use existing reachable water, food, tree cover and paths. A terrain survey visited every new group and checked 116,699 simulated movement steps for water and blocked cells. The main woodland, pasture and pond layouts remain in place.
 
 The comparison image sets the visual target for a live, flyable meadow. Keep the existing island, simulation, input and time controls. The pre-showcase restore point on main is b44c53f.
 
@@ -18,10 +22,10 @@ The comparison image sets the visual target for a live, flyable meadow. Keep the
 | Area | What to look for | Source |
 | --- | --- | --- |
 | Observation | A low 35° view keeps focus on the stag and follows it as it leaves its bed. Use **C** to join it and **H** to hide the interface. The regular map stop gives a wide view over the water. | `pilot.js`, `wildwood.js` |
-| Wildlife | Continuous body contours, folded forelegs, antler forks, dark eyes and wet muzzles. A directional 4K coat map, hair geometry, an animated skeleton and foot placement respond to light, motion and terrain. The same coat system serves the other five species. | `hart.js`, `fieldCoats.js`, `pelage.js`, `beasts.js` |
-| Meadow | 24 grass forms and 32 wildflower forms in mixed drifts, four seed head types, fine fallen straw and eight overlapping distance bands. Cover reaches about 217 m. Look for grazing gaps, disturbed blades and recovering trails. | `prairie.js`, `pasturePlants.js`, `swardTracks.js` |
+| Wildlife | Sculpted coats, articulated legs, wet eyes, muzzles and individual ear shapes. Detailed animals share a 4K fibre texture. Guard hairs and leg placement follow the skeleton and terrain. | `hart.js`, `fieldCoats.js`, `fieldFeatures.js`, `pelage.js`, `beasts.js` |
+| Meadow | 24 grass forms and 36 wildflower forms in mixed drifts, four seed head types, fine fallen straw and eight overlapping distance bands. Cover reaches about 217 m. Look for grazing gaps, disturbed blades and recovering trails. | `prairie.js`, `meadowDrifts.js`, `pasturePlants.js`, `swardTracks.js` |
 | Ground | Near the eye the renderer subdivides the original 1.25 m cells as finely as 3.9 cm. Shared edges join adjacent resolutions. Wet banks, stones, root details and hoof marks use the same terrain coordinates. | `relief.js`, `scree.js`, `terrain.js`, `spoor.js` |
-| Woodland | Staggered small trees and broken crowns on the margins of the woods. Look at the shaded bark, ground ivy, moss, fungi and litter from ground level. Scanned deadwood occupies existing wildlife exclusion areas. | `woodlandEdge.js`, `forest.js`, `underwood.js`, `fallen.js` |
+| Woodland | Saplings and broken crowns at woodland edges. Ferns, wild garlic, bilberries and fireweed grow in groups selected for the local light, moisture and slope. Look for mushrooms and moss on fallen timber. | `woodlandEdge.js`, `woodlandFlora.js`, `forest.js`, `underwood.js`, `fallen.js` |
 | Small motion | Bees and butterflies visit blooms as fine pollen lifts from the grass. Morning light catches dew and webs. Hooves kick up dust on dry ground and drinking sends rings across the water. | `nectar.js`, `foliage.js`, `spoor.js`, `water.js` |
 | Light | Contact shading, transmission, screen-space bounce, sunlight scattering and metered exposure. WebGPU uses a stabilized sun map and a mirrored view for nearby water with screen-space and sky fallback. WebGL 2 retains cascades and planar mirrors. | `gpuPost.js`, `gpuWater.js`, `sunShadows.js`, `optics.js`, `daylight.js` |
 | Rendering | WebGPU computes vegetation, screens bounds against hierarchical depth, emits indirect draws and reprojects motion into HDR history. Terrain patches share a 12-level virtual texture cache. WebGL 2 remains available. Both backends support compressed maps. | `gpuNative.js`, `gpuPrairie.js`, `gpuTerrain.js`, `gpuScene.js`, `textures.js` |
@@ -29,8 +33,8 @@ The comparison image sets the visual target for a live, flyable meadow. Keep the
 ## Checks on this build
 
 - At the nearest range the five new green grass bands offer about 1,042 potential blades per square metre. The original three bands offer about 91. Each figure comes from the number of candidate tufts per tile times the number of blades per tuft, before soil, paths, distance or trampling reduce visible density.
-- All 42 base meadow meshes passed index and finite-coordinate checks. The grass contact map retained a trail after the animal moved and recovered after the animal left.
-- The six species passed 288 pose checks across both model sets, including joint bounds and sloped ground. Eight navigation and wildlife tests passed. Run `node --test wildlife.test.mjs` in the source folder to repeat them.
+- All 46 base meadow meshes passed index and finite-coordinate checks. The grass contact map retained a trail after the animal moved and recovered after the animal left.
+- The six species passed 288 pose checks across both model sets, including joint bounds and sloped ground. Nine navigation and wildlife tests passed. Run `node --test wildlife.test.mjs` in the source folder to repeat them.
 - The island survey checked 65 ponds and 625 routes. Across 4,009,853 simulated animal steps, no bodies entered the water or crossed blocked cells.
 - The browser test samples five seconds at 1920 × 1080 and separately reports the time spent drawing reflections and shadows. Timings vary with hardware, browser, camera and display refresh. See the [rendering guide](Renderer.md) for the repeatable check, cache limits and backend differences.
 

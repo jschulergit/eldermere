@@ -86,8 +86,11 @@ try{
   assert.equal(await page.inputValue('#quality'),'3');
   assert.ok(!await page.isChecked('#paths'));
   await page.keyboard.press('v');
-  assert.equal(await page.inputValue('#fov'),'58');
+  assert.equal(await page.inputValue('#animalAngle'),'portrait');
+  assert.equal(await page.inputValue('#fov'),'39');
   assert.equal(await page.getAttribute('#stagView','aria-pressed'),'false');
+  await page.keyboard.press('1');
+  assert.equal(await page.inputValue('#fov'),'58');
   await page.keyboard.press('c');
   assert.equal(await page.textContent('#place'),'Deer Pond');
   assert.ok(page.url().endsWith('#showcase'));

@@ -28,6 +28,8 @@ WebGPU is the preferred renderer. The [WebGL 2 version](http://127.0.0.1:4196/?r
 
 ## Watch the wildlife
 
+Open **M → Wildlife** and choose Portrait or Wide follow. The six species start in different parts of the islands. Try a [fox in the grass](http://127.0.0.1:4196/?cinematic#fox), a [boar family](http://127.0.0.1:4196/?cinematic#boar) or a [squirrel near the pond](http://127.0.0.1:4196/?cinematic#squirrel). Press **V** to follow the next individual. Under **M → Places**, visit [Fireweed](http://127.0.0.1:4196/?cinematic#fireweed) or [Bilberry Wood](http://127.0.0.1:4196/?cinematic#bilberry) to inspect the new woodland plants.
+
 Fly down to [Meadow Pond](http://127.0.0.1:4196/#pond) or [Deer Pond](http://127.0.0.1:4196/#deerpond). The 65 ponds are cut into the terrain. Animals follow dry routes to the banks and lower their heads to drink.
 
 | [Meadow Pond](MeadowPond.jpg) | [Deer Pond](DeerPond.jpg) |

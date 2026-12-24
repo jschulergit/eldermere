@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {makeBeast,beastDispose} from './beasts.js';
+import {makeBeast,beastDispose,cachedCoat} from './beasts.js';
 import {species,sq,survey} from './ranges.js';
 import {buildNavigation} from './navigation.js';
 import {createLife} from './animalLife.js';
@@ -77,7 +77,7 @@ export function createWoodland(scene,land,ecology,rocks){
   const habitat=survey(land,nav,ecology);
   habitat.fields=pastures(land,nav,ecology,habitat);
   carvePonds(land,nav,habitat);
-  const life=createLife(nav,land,habitat),{animals}=life;
+  const life=createLife(nav,land,habitat,ecology),{animals}=life;
   const forage=createForage(scene,land,habitat.foods);
   const display=pathDisplay(scene,land,nav,life);
   const models=new Map(),ground=land.heightAt;
@@ -85,6 +85,15 @@ export function createWoodland(scene,land,ecology,rocks){
   const shadow=contacts(scene,ground);
   let hartView=-.064,riseBlend=0,showcase=false,cinematic=false,focus=null,panorama=false,followAngle=0,aim=0,readout='',retry=0;
   const byType=Object.fromEntries(Object.keys(species).map(k=>[k,life.records.filter(a=>a.species===k)]));
+  // Pick a resident of each habitat once, before any region starts moving.
+  // The map follows that individual thereafter, even if it leaves this spot.
+  const outlooks={deer:[-1032.5,897.5],fox:[-445,185],rabbit:[-212.5,-87.5],
+    boar:[-547.5,-1037.5],squirrel:[727.5,727.5],goat:[210,80]};
+  const residents={};
+  for(const [k,[x,z]] of Object.entries(outlooks)){
+    const resident=byType[k].find(a=>a.variant==='male'&&!a.drinking&&sq(a,{x,z})<2**2);
+    if(resident){residents[k]=resident;resident.lookout=true;}
+  }
   const options={waterhole:a=>a.state==='drink'||a.goal?.action==='drink',
     berries:a=>a.food?.kind==='berries'||a.goal?.dest.kind==='berries',
     pursuit:a=>a.state==='chase'||a.state==='hunt'};
@@ -108,8 +117,9 @@ export function createWoodland(scene,land,ecology,rocks){
   function release(){
     focus=null;panorama=showcase=false;document.body.classList.remove('observing');
   }
-  const framing={deer:[4.62,1.48],boar:[3.43,1.19],fox:[2.24,.79],rabbit:[1.32,.52],squirrel:[.91,.43],goat:[3.6,1.15]};
+  const framing={deer:[4.62,1.48],boar:[3.18,1.21],fox:[2.13,.85],rabbit:[1.17,.49],squirrel:[.92,.405],goat:[3.21,1.32]};
   const watchPoint=new T.Vector3(),subject=new T.Vector3();
+  let lift=0;
   function watch(camera,dt,snap=false){
     const a=focus;if(!a)return;
     const name=panorama?'Grazing herd · '+a.group.members.length:activity(a);
@@ -119,20 +129,42 @@ export function createWoodland(scene,land,ecology,rocks){
     const [span,rise]=framing[a.species];
     const reach=a.scale*a.spec.reach;
     const view=a.state==='chase'||a.state==='flee'||a.state==='hunt';
-    const dist=span*max(.8,a.scale)*(view?1.69:1);
-    const eating=a.state==='drink'||a.state==='forage';
-    const localY=a.y+a.spec.body*a.scale*(eating?.7:a.state==='rest'?.55:1);
-    subject.set(a.x+sin(a.yaw)*reach*.12,localY,a.z+cos(a.yaw)*reach*.12);
-    function frame(angle){
+    const portrait=el('animalAngle').value==='portrait'&&!panorama;
+    const ratio=portrait?max(1,1.14/camera.aspect):1;
+    const dist=span*max(.76,a.scale)*ratio*(view?1.69:1);
+    const eating=a.state==='drink'||a.state==='forage'||a.state==='graze';
+    const browses=a.species==='deer'||a.species==='goat';
+    const headHeight=eating?.80:a.state==='rest'?.69:a.species==='deer'&&a.variant==='male'?1.41:browses?1.18:a.species==='squirrel'?1.25:1;
+    lift=snap?headHeight:T.MathUtils.damp(lift,headHeight,5.6,dt);
+    const localY=a.y+a.spec.body*a.scale*lift;
+    const lead=reach*(portrait?.22:.12);
+    subject.set(a.x+sin(a.yaw)*lead,localY,a.z+cos(a.yaw)*lead);
+    function frame(angle,check=true){
       const x=a.x+dist*sin(angle),z=a.z+dist*cos(angle);
       watchPoint.set(x,max(ground(x,z)+rise*.48,a.y+rise*(view?1.63:1)),z);
+      if(!check)return;
       let penalty=0;
       for(let i=1;i<=8;i++){
         const t=i/8,u=a.x+(x-a.x)*t,v=a.z+(z-a.z)*t;
         const h=localY+(watchPoint.y-localY)*t;
         const clearance=h-max(0,ground(u,v));
         if(clearance<.085)penalty+=7;
-        if(clearance>0&&clearance<4&&ground(u,v)>.04&&!nav.open(u,v,.14))penalty+=1;
+        if(clearance>0&&clearance<4&&ground(u,v)>.04&&!nav.open(u,v,.20))penalty+=1;
+        // Avoid the trunks and other herd members at the edge of the
+        // frame, where a single unobstructed centre ray isn't sufficient.
+        if(i>1&&clearance<2.6){
+          const breadth=.21*reach;
+          if(!nav.open(u+breadth*cos(angle),v-breadth*sin(angle),.12)||
+             !nav.open(u-breadth*cos(angle),v+breadth*sin(angle),.12))penalty+=.3;
+        }
+      }
+      for(const b of animals){
+        if(b===a||sq(b,a)>(dist+2)**2)continue;
+        const dx=b.x-a.x,dz=b.z-a.z,along=dx*sin(angle)+dz*cos(angle);
+        if(along<=0||along>dist+.25)continue;
+        const h=localY+(watchPoint.y-localY)*along/dist;
+        if(h>b.y+b.spec.body*b.scale*1.65)continue;
+        if(abs(dx*cos(angle)-dz*sin(angle))<.6*b.spec.space*b.scale+.14*reach)penalty+=3;
       }
       return penalty;
     }
@@ -152,7 +184,7 @@ export function createWoodland(scene,land,ecology,rocks){
     }
     const delta=aim-followAngle;
     followAngle=snap?aim:followAngle+atan2(sin(delta),cos(delta))*(1-Math.exp(-dt*3.9));
-    frame(followAngle);
+    frame(followAngle,false);
     // Keep both participants in frame until the fox closes the gap.
     if(a.quarry&&view&&!el('paths').checked){
       const b=a.quarry,dx=b.x-a.x,dz=b.z-a.z,d=sqrt(dx*dx+dz*dz);
@@ -197,12 +229,13 @@ export function createWoodland(scene,land,ecology,rocks){
     camera.position.lerp(watchPoint,snap?1:1-Math.exp(-dt*10));
     const eye=camera.position;
     eye.y=max(eye.y,ground(eye.x,eye.z)+.21);
+    if(!showcase)camera.userData.stagRange=max(.21,camera.position.distanceTo(subject)-.09*reach);
     camera.lookAt(subject);
   }
   function observe(camera,key,individual){
     const list=byType[key];
     panorama=!!individual?.panorama;showcase=!!individual?.showcase;
-    const marker=life.records[(individual||life.samples[key]||list[0]).id];
+    const marker=life.records[(individual||residents[key]||life.samples[key]||list[0]).id];
     // Frame the destination before loading any tiles. A herd panorama
     // can be several dozen metres away from the animal used as its marker.
     focus=marker.live||{...marker,state:marker.drinking?'drink':'idle',...marker.saved};
@@ -220,38 +253,44 @@ export function createWoodland(scene,land,ecology,rocks){
     const list=byType[focus.species];
     observe(camera,focus.species,list[(list.indexOf(focus.record)+1)%list.length]);
   }
-  // The deer under inspection keeps its sculpt, groom and articulated
-  // resting pose on every preset. Share the remaining slots among nearby
-  // deer, weighting height to avoid building a herd during an overflight.
-  const closeDeer=new Set(),candidates=[];
-  const deerSlots=[2,4,8],deerReach=[13,19,26];
-  const direction=new T.Vector3(),offset=new T.Vector3();
-  function selectDeer(camera,quality){
-    closeDeer.clear();candidates.length=0;
-    if(quality===3)return; // Cinematic already uses every full rig in range.
-    if(focus?.species==='deer')closeDeer.add(focus);
-    const limit=deerReach[quality],eye=camera.position;
-    const diagonal=Math.tan(camera.fov*PI/360)*sqrt(1+camera.aspect**2);
-    camera.getWorldDirection(direction);
+  // Close encounters cannot wait for an idle callback or lose a slot to
+  // another herd member. Use distance to the torso, including on slopes.
+  // A zoomed view also gets priority at ~14% of the viewport's height.
+  const foreground=new Set(),closeAnimals=new Set(),candidates=[];
+  const coatSlots=[3,6,12],coatReach=[14,21,29];
+  const inverseView=new T.Quaternion(),offset=new T.Vector3();
+  function selectCoats(camera,quality){
+    foreground.clear();closeAnimals.clear();candidates.length=0;
+    const eye=camera.position,half=Math.tan(camera.fov*PI/360)/camera.zoom;
+    const magnification=T.MathUtils.clamp(.55/half,.82,1.4);
+    camera.getWorldQuaternion(inverseView).invert();
     for(const a of animals){
-      if(a===focus||a.species!=='deer')continue;
-      // Retain a promoted deer for four extra metres. A challenger also
-      // has to beat that margin to displace it from a full set of slots.
-      const keep=models.get(a)?.detailed?4:0;
-      const d2=sq(a,eye)+(1.75*(eye.y-a.y))**2;
-      if(d2>=(limit+keep)**2)continue;
-      // A doe just behind the lens should not take the place of one in
-      // the shot. Penalize distance outside the view cone continuously.
-      offset.set(a.x-eye.x,a.y+a.spec.body*a.scale-eye.y,a.z-eye.z);
-      const depth=offset.dot(direction);
-      const lateral=sqrt(max(0,offset.lengthSq()-depth*depth));
-      const offscreen=max(0,lateral-diagonal*depth-1.4);
-      candidates.push({a,score:sqrt(d2)-keep+offscreen*2.5});
+      const body=a.spec.body*a.scale;
+      const full=models.get(a)?.detailed;
+      offset.set(a.x-eye.x,a.y+body-eye.y,a.z-eye.z);
+      const distance2=offset.lengthSq();
+      offset.applyQuaternion(inverseView);
+      const depth=-offset.z,extent=a.spec.space*a.scale;
+      const outside=max(0,abs(offset.x)-half*camera.aspect*depth-extent,
+        abs(offset.y)-half*depth-extent);
+      // Hold an existing groom to 8 m or 10% screen height to avoid
+      // repeatedly swapping models as the animal moves across a boundary.
+      const prominent=depth>0&&outside===0&&1.7*body>=2*half*depth*(full ? .10 : .14);
+      if(a===focus||distance2<=(full ? 8**2 : 6**2)||prominent){
+        foreground.add(a);closeAnimals.add(a);
+        continue;
+      }
+      if(quality===3)continue;
+      const size=(.28+.76*sqrt(body))*magnification;
+      const keep=full?3.5:0;
+      const d2=sq(a,eye)+(1.5*(eye.y-a.y))**2;
+      if(d2>=((coatReach[quality]+keep)*size)**2)continue;
+      candidates.push({a,score:(sqrt(d2)+outside*2.5)/size-keep});
     }
     candidates.sort((a,b)=>a.score-b.score);
     for(const {a} of candidates){
-      if(closeDeer.size>=deerSlots[quality])break;
-      closeDeer.add(a);
+      if(closeAnimals.size>=coatSlots[quality])break;
+      closeAnimals.add(a);
     }
   }
   // Keep the current skin visible until its replacement is ready. Re-read
@@ -274,35 +313,34 @@ export function createWoodland(scene,land,ecology,rocks){
   }
   function update(camera,dt,hour,clock,quality,night,viewDt){
     cinematic=quality===3;
-    camera.userData.meadowFocus=cinematic&&showcase&&!el('paths').checked;
+    const portrait=focus&&!panorama&&!el('paths').checked;
+    camera.userData.meadowFocus=!!(cinematic&&portrait&&(showcase||el('animalAngle').value==='portrait'));
     const fineFloor=land.fineHeight||ground;
     const eye=camera.position;
     life.update(dt,eye,hour,focus,showcase);
     if(focus)watch(camera,viewDt);
-    const small=focus&&focus.spec.body<.42&&!el('paths').checked;
-    foliageUniforms.animalEye.value.set(focus?.x||0,0,focus?.z||0,small?1:0);
+    const opening=portrait?(focus.spec.body<.42?1:focus.species==='deer'?0:.65):0;
+    foliageUniforms.animalEye.value.set(focus?.x||0,focus?.y||0,focus?.z||0,opening);
     display.update(camera,focus);
     forage.update(camera,clock,min(quality,2),night);
     const factor=[.8,1,1.17,1.08][quality];
-    selectDeer(camera,quality);
+    selectCoats(camera,quality);
     for(const [a,m] of models){
-      const deer=a.species==='deer';
       const far=sq(a,eye)+(a.y-eye.y)**2>(m.radius+15)**2;
-      if(a.slot<0||(!deer&&m.detailed!==cinematic)||(far&&!(deer&&a===focus))){
+      if(a.slot<0||far&&a!==focus){
         beastDispose(m.root);models.delete(a);
       }
     }
     pending=null;
     distant.begin();
     for(const a of animals){
-      const model=models.get(a),detailed=cinematic||closeDeer.has(a);
+      const model=models.get(a),detailed=cinematic||closeAnimals.has(a);
       if(model?.detailed===detailed)continue;
       const radius=factor*(12+a.spec.body*39);
       const d2=sq(a,eye)+(a.y-eye.y)**2;
-      const watched=a===focus&&(!panorama||a.species==='deer');
-      const close=cinematic?d2<(a.species==='deer'?22:10)**2:
-        detailed&&a===candidates[0]?.a&&d2<8**2;
-      if(watched||close||(model&&!detailed))rig(a,radius,detailed);
+      // Build foreground coats before this frame is drawn. Farther away
+      // reuse warm skins immediately and prepare cold ones one at a time.
+      if(foreground.has(a)||model&&!detailed||detailed&&d2<radius**2&&cachedCoat(a))rig(a,radius,detailed);
       else if(d2<radius**2&&(!pending||detailed&&!pending.detailed||detailed===pending.detailed&&d2<pending.d2))
         pending={a,radius,d2,detailed};
     }
@@ -322,7 +360,8 @@ export function createWoodland(scene,land,ecology,rocks){
       model.radius=factor*(12+a.spec.body*39);
       const root=model.root;
       // Never expose the inside of a skin during a cut to the meadow.
-      if(showcase&&a!==focus&&sq(a,eye)<(a.scale*a.spec.reach*1.05)**2){
+      if(portrait&&a!==focus&&sq(a,eye)<(a.scale*a.spec.reach*1.05)**2&&
+         eye.y<a.y+1.84*a.spec.body*a.scale){
         root.visible=false;continue;
       }
       if(d2<42**2)shadow.add(a);
@@ -342,5 +381,6 @@ export function createWoodland(scene,land,ecology,rocks){
     distant.finish();shadow.finish();
   }
   return {life,nav,habitat,update,observe,release,nextAnimal,selectEvent,byType,display,
-    get focus(){return focus;},get showcase(){return showcase;},surfaceAt:forage.surfaceAt};
+    get focus(){return focus;},get showcase(){return showcase;},get panorama(){return panorama;},
+    surfaceAt:forage.surfaceAt};
 }

@@ -1,5 +1,6 @@
 import * as T from 'three';
 import {weavePlants,foliageUniforms} from './foliage.js';
+import {nearbyTrees,woodlandFlora} from './woodlandFlora.js';
 
 // Clearings for fallen timber, tagged by the position of the broken end,
 // direction along the trunk, length and radius.
@@ -30,8 +31,9 @@ export function woodlandFloor(surfaceAt){
     return sample;
   };
 }
-export function createUnderwood(scene,land,wood){
+export function createUnderwood(scene,land,wood,woodland,ecology){
   const group=new T.Group();group.name='Woodland floor and hill scrub';scene.add(group);
+  const colonies=woodlandFlora(group,land,woodland,ecology);
   const foliage=(near,far)=>weavePlants(new T.MeshLambertMaterial({side:T.DoubleSide,vertexColors:true}),{fade:[near,far]});
   const floor=foliage(54,74),wall=foliage(110,146),scrub=foliage(126,168);
   const bark=new T.MeshLambertMaterial({...wood,vertexColors:true,side:T.DoubleSide});
@@ -284,13 +286,6 @@ export function createUnderwood(scene,land,wood){
     bed('Forest duff • needles, litter, moss and fungi',litter,18);
     return batches.pop().m;
   }
-  const cells=new Map(),cell=(x,z)=>x*4096+z;
-  for(const t of land.trees){
-    if(t.h<5||t.y<.94||t.y>152||land.trailAt(t.x,t.z)>.12)continue;
-    const key=cell(Math.floor(t.x/18),Math.floor(t.z/18));
-    if(!cells.has(key))cells.set(key,[]);
-    cells.get(key).push(t);
-  }
   function updateDuff(eye,cinematic){
     const distance=t=>(t.x-eye.x)**2+(t.y-eye.y)**2+(t.z-eye.z)**2;
     for(const [t,m] of local){
@@ -301,17 +296,14 @@ export function createUnderwood(scene,land,wood){
     }
     if(!cinematic)return;
     let closest=null,best=18**2;
-    const x=Math.floor(eye.x/18),z=Math.floor(eye.z/18);
-    for(let i=x-1;i<=x+1;i++)for(let j=z-1;j<=z+1;j++){
-      const list=cells.get(cell(i,j));if(!list)continue;
-      for(const t of list){
-        const d=distance(t);
-        if(d<best&&!local.has(t)){best=d;closest=t;}
-      }
-    }
+    nearbyTrees(land.trees,eye,18,(t,i,d)=>{
+      if(d>=best||local.has(t)||t.h<5||t.y<.94||t.y>152||land.trailAt(t.x,t.z)>.12)return;
+      best=d;closest=t;
+    });
     if(closest)local.set(closest,duff(closest));
   }
-  return {update(camera,cinematic){
+  return {update(camera,cinematic,quality=cinematic?3:0){
+    colonies(camera.position,quality);
     updateDuff(camera.position,cinematic);
     const scale=foliageUniforms.elderReach.value;
     for(const {m,reach} of batches){

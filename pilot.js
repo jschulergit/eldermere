@@ -27,7 +27,9 @@ const flora=[
   ['Meadow Pond',[388.93,42.95,-127.54],[386.25,40.65,-120],null,'pond'],
   ['Deer Pond',[-196.13,32.07,780.87],[-197.5,28.93,788.75],null,'deerpond'],
   ['River Pine',[-125.13,51.59,-53.39],[-124.62,51.44,-52.21],null,'riverpine'],
-  ['Roadside',[-362.23,24.96,140],[-362.48,23.25,137.6],null,'roadside']
+  ['Roadside',[-362.23,24.96,140],[-362.48,23.25,137.6],null,'roadside'],
+  ['Fireweed',[551.95,0,810.94],[550.95,43.13,811.60],null,'fireweed',{lens:44,rise:.78}],
+  ['Bilberry Wood',[367.45,0,1.42],[366.45,46.71,2.08],null,'bilberry',{lens:44,rise:.78}]
 ];
 const village=[
   ['Stone Lane',[-115.3,6.28,40.08],[-118.8,6.03,34.25],null,'walls'],
@@ -87,7 +89,12 @@ export function pilot(canvas,camera,land,refresh,time,woodland){
     const group=collection(),i=group.indexOf(spots[index]);
     jump(spots.indexOf(group[(i+group.length+delta)%group.length]));
   }
-  let lens=null;
+  let lens=null,portraitFov=null;
+  function portraitLens(angle){
+    if(lens===null)lens=fov.value;
+    portraitFov=String(angle);
+    fov.value=angle;fov.oninput();
+  }
   function markPortrait(active,next=''){
     el('stagView').setAttribute('aria-pressed',String(active));
     if(el('loading')||(!active&&location.hash!=='#showcase'))return;
@@ -97,8 +104,8 @@ export function pilot(canvas,camera,land,refresh,time,woodland){
   }
   function normalLens(){
     if(lens===null)return;
-    if(fov.value==='35'){fov.value=lens;fov.oninput();}
-    lens=null;
+    if(fov.value===portraitFov){fov.value=lens;fov.oninput();}
+    lens=portraitFov=null;
   }
   function seeStag(){
     jump(spots.indexOf(animalStops[0]),woodland.selectEvent('showcase'));
@@ -106,13 +113,14 @@ export function pilot(canvas,camera,land,refresh,time,woodland){
   function jump(n,individual){
     if(individual?.showcase){
       if(el('paths').checked)woodland.display.setVisible(false);
-      if(lens===null)lens=fov.value;
-      fov.value=35;fov.oninput();
+      portraitLens(35);
       if(el('quality').value!=='3'){
         el('quality').value='3';
         el('quality').onchange?.();
       }
       if(el('loading')===null&&!el('autoTime').checked)time.afternoon();
+    }else if(animalStops.includes(spots[n])&&!individual?.panorama&&el('animalAngle').value==='portrait'){
+      portraitLens(39);
     }else normalLens();
     index=(n+spots.length)%spots.length;
     markPortrait(!!individual?.showcase,spots[index][4]);
@@ -124,7 +132,9 @@ export function pilot(canvas,camera,land,refresh,time,woodland){
     woodland.release();
     const [p,focus]=visitView(spots[index]);
     camera.position.fromArray(p);
-    if(!p[1])camera.position.y=land.heightAt(p[0],p[2])+1.9;
+    const view=spots[index][5];
+    if(view?.lens)portraitLens(view.lens);
+    if(!p[1])camera.position.y=land.heightAt(p[0],p[2])+(view?.rise??1.9);
     // Face east from beneath the old oak when visiting the meadow at dawn.
     if(spots[index][4]==='flowers' && time.sample()>=6 && time.sample()<10){
       camera.position.set(116.82,land.heightAt(116.82,10.4)+1.23,10.4);
@@ -159,6 +169,11 @@ export function pilot(canvas,camera,land,refresh,time,woodland){
   el('stagView').onclick=()=>{seeStag();canvas.focus();};
   el('tour').onclick=fly;el('prev').onclick=()=>adjacent(-1);el('next').onclick=()=>adjacent(1);
   const showLayer=merchantMap((spot,animal)=>{jump(spots.indexOf(spot),animal);close();},woodland,animalStops);
+  el('animalAngle').onchange=()=>{
+    if(!woodland.focus||woodland.showcase||woodland.panorama)return;
+    if(el('animalAngle').value==='portrait')portraitLens(39);else normalLens();
+    refresh();
+  };
   places.forEach(([title,p,f,xy,slug],i)=>{
     const b=document.createElement('button');
     b.textContent=xy||slug?title:((i+1)%10)+'  ·  '+title;
@@ -232,7 +247,8 @@ export function pilot(canvas,camera,land,refresh,time,woodland){
     if(e.code==='KeyC')seeStag();
     if(e.code==='KeyV'){
       if(woodland.focus){
-        normalLens();woodland.nextAnimal(camera);markPortrait(false,spots[index][4]);name();refresh();
+        if(el('animalAngle').value==='portrait')portraitLens(39);else normalLens();
+        woodland.nextAnimal(camera);markPortrait(false,spots[index][4]);name();refresh();
       }
       else jump(spots.indexOf(animalStops[0]));
     }
@@ -254,12 +270,9 @@ export function pilot(canvas,camera,land,refresh,time,woodland){
   jump(start,subject);
   window.addEventListener('hashchange',()=>{
     const slug=location.hash.slice(1);
-    if(slug==='showcase'){
-      if(panel.open)close();seeStag();
-    }else{
-      const slot=slug?findView(slug):0;
-      if(slot>=0){if(panel.open)close();jump(slot);}
-    }
+    const event=['waterhole','berries','pursuit','herd','stags','showcase'].includes(slug)?woodland.selectEvent(slug):null;
+    const slot=slug?findView(event?.species||slug):0;
+    if(slot>=0){if(panel.open)close();jump(slot,event);}
   });
   const key=k=>Number(keys.has(k));
   function step(dt){

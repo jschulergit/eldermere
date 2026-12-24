@@ -1,5 +1,6 @@
 import * as T from 'three';
 import {texture} from './terrain.js';
+import {nearbyTrees} from './woodlandFlora.js';
 
 // Photogrammetry source and author links are in Guide.md. Each entry uses
 // accessor offsets from the glTF rather than a second model loader.
@@ -29,7 +30,7 @@ async function scannedTimber({key,meshes}){
 export function forestFloor(scene,land,woodland){
   const group=new T.Group();group.name='Forest floor • scanned wood';scene.add(group);
   let assets=null,started=false;
-  const {sin,cos,hypot,abs}=Math;
+  const {sin,cos,sqrt,abs}=Math;
   const nearby=[],cache=new Map();
   const floor=land.fineHeight||land.heightAt;
   const blocked=(x,z)=>!woodland.nav.walkable(x,z)&&land.trailAt(x,z)<.06;
@@ -68,12 +69,10 @@ export function forestFloor(scene,land,woodland){
     }
     if(!assets||camera.position.distanceToSquared(previous)<4)return;
     previous.copy(camera.position);nearby.length=0;
-    for(let i=0;i<land.trees.length;i++){
-      const t=land.trees[i],x=t.x-previous.x,z=t.z-previous.z;
-      if(abs(x)>26||abs(z)>26)continue;
-      const d=hypot(x,t.y-previous.y,z);
+    nearbyTrees(land.trees,previous,25,(t,i,d2)=>{
+      const d=sqrt(d2);
       if(d<(i%6===0?25:i%3===0?19:11))nearby.push({t,d,i});
-    }
+    });
     nearby.sort((a,b)=>a.d-b.d);
     group.clear();
     for(const {t,i} of nearby){

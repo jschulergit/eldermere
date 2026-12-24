@@ -3,6 +3,7 @@ import {foliageUniforms,windGLSL,lightGLSL} from './foliage.js';
 import {stream,grasses,flowers,sheaf,seedhead,flower} from './pasturePlants.js';
 import {traceUniforms,traceGLSL,createTracks} from './swardTracks.js';
 import {pollinators} from './nectar.js';
+import {meadowDrifts,meadowReach,seedRetention,sightlineGLSL} from './meadowDrifts.js';
 
 const {PI,floor,ceil,min,max,abs,sin,cos,sqrt,hypot}=Math;
 const tau=PI*2,tile=8,sat=x=>min(1,max(0,x));
@@ -17,6 +18,7 @@ attribute vec4 form;
 attribute vec4 rachis;
 uniform vec4 animalEye;
 uniform vec3 band;
+${sightlineGLSL}
 `;
 const varyings=`
 varying vec3 vGrassP;
@@ -49,12 +51,9 @@ const bend=`
   float crush=max(.86*hit.z,hit.w*.97);
   float crop=crush*clamp(rachis.x*1.6,0.,1.);
   vec2 press=hit.xy*.69*rachis.x+vec2(.17,.12)*hit.w*rachis.x;
-  if(animalEye.w>.0){
-    vec2 path=animalEye.xz-elderEye.xz;
-    vec2 q=root.xz-elderEye.xz;
-    float t=clamp(dot(q,path)/max(dot(path,path),.00001),0.,1.);
-    crop=max(crop,.89*(1.-smoothstep(.17,.49,length(q-path*t))));
-  }
+  vec3 corridor=animalClearance(root);
+  press+=corridor.xy*rachis.x;
+  crop=max(crop,corridor.z*clamp(rachis.x*1.6,0.,1.));
   vec3 staticLeaf=leaf*root.w+root.xyz;
   leaf.xz+=breeze*bendWeight+press;
   leaf.y*=1.-crop;
@@ -151,45 +150,29 @@ const wetFlowers=[0,1,2,7,11,22,23,24,25,26,27];
 const woodFlowers=[1,6,9,20,21,27,28,29];
 const select=(a,t)=>a[min(a.length-1,floor(a.length*t))];
 const deerFlowers=[0,0,1,1,2,3,4,5,5,5,6,8,10,11,14,17,24,27];
-// Introduced seed sources around the low, grazed hollow at Deer Pond.
-// Grass and insects treat these as ordinary flowers even after a revisit.
-const drifts=[
-  [-196.26,815.18,6,4,.752,.235],[-196.62,815.63,5,2,.678,.156],
-  [-196.08,814.63,24,3,.762,.193],[-196.79,814.76,2,2,.607,.19],
-  [-195.08,814.8,5,5,.83,.31],[-194.44,814.34,24,4,1.04,.43],
-  [-194.73,813.66,0,4,.88,.29],[-195.29,812.51,1,7,.9,.58],
-  [-195.93,811.95,2,7,.86,.63],[-196.34,813.14,17,6,.79,.58],
-  [-199.16,813.77,3,7,.74,.52],[-199.68,814.32,27,4,.6,.4],
-  [-199.65,810.6,0,12,1.05,.7],[-199.28,810.36,1,9,.89,.75],
-  [-201.28,809.43,0,14,.91,.93],[-195.47,810.34,14,6,.86,.71],
-  [-193.29,812.07,1,7,.94,.62],[-192.06,810.52,5,8,.89,.62],
-  [-201.69,812.24,11,9,.75,.81],[-199.3,815.67,7,4,.64,.53]
-];
-const woodrush=[
-  [-199.85,814.08,.48,23,.97],[-198.9,815.57,.41,9,.65],
-  [-199.4,811.5,.69,22,1.04],[-200.7,809.69,.79,38,1.07],
-  [-195.3,811.88,.43,14,1],[-194.32,810.7,.53,14,.98],
-  [-195.12,814.04,.42,11,.82],[-194.34,814.47,.61,14,.92]
-];
 const proportions=[1,1,.91,.78,.73,1,.77,1];
-function scatter(cell,k,site,land,surfaceAt,ecology){
-  const grid=schedules[k][2],rand=stream(seedFor(cell.i,cell.j,k));
+function scatter(cell,k,site,land,surfaceAt,ecology,colonies,quality){
+  // Lower presets already have the inexpensive base meadow. Only add
+  // the regional colonies and their natural trampling here.
+  const grid=quality===3?schedules[k][2]:0,rand=stream(seedFor(cell.i,cell.j,k));
   const layers=k===6?4:k===7?flowers.length:1;
   const blocks=Array.from({length:layers},()=>[]);
   for(let j=0;j<grid;j++)for(let i=0;i<grid;i++){
     const x=(cell.i+(i+rand())/grid)*tile,z=(cell.j+(j+rand())/grid)*tile;
     const s=surfaceAt(x,z);
     if(!s||!(s.grass>.018)||s.y<.24||s.y>180)continue;
+    if(k>=6&&land.trailAt(x,z)>.12)continue;
     // Exclude the final half metre beyond bare mud on the pond's low side.
     if(land.pondLevelAt&&land.pondLevelAt(x,z)>s.y-.074)continue;
-    const habitat=ecology.sample(x,z,site);
+    const habitat=colonies.field.sample(x,z,ecology.sample(x,z,site));
     const {sun,moisture,water,slope,altitude}=habitat;
     const open=smooth(.24,.74,sun);
     const showcase=1-smooth(30,74,hypot(x+200,z-810));
     const island=sin(x*.192+z*.301+sin(x*.347)*1.2)+.81*cos(z*.344-x*.152);
     const drift=sin(x*.921+z*.38+island*1.6)+.91*cos(x*.561-z*.806)+.61*sin(x*2.1-z*1.52);
     const low=smooth(-2.25,-.38,drift+.74*island);
-    const cover=sat((.43+.64*open+.19*showcase)*(1-.76*slope-.54*altitude));
+    const growth=max(showcase,smooth(.26,.72,sun)*(.68+.32*low));
+    const cover=sat((.43+.64*open+.19*growth)*(1-.76*slope-.54*altitude));
     const density=min(1,s.grass*1.30)*cover*(.51+.57*low);
     if(k===7){
       const cluster=sin(x*.69-z*.85+1.17*island)+cos(z*1.26+x*.63)+.82*sin(x*2.37+z*2.43);
@@ -205,11 +188,12 @@ function scatter(cell,k,site,land,surfaceAt,ecology){
     // Breezy blade fields interlock with low, sheltered wisps on grazed
     // ground. Height patterns are independent of both hue and species.
     const ridge=.5+.24*sin(.83*x+.61*z+.7*drift)+.25*cos(.57*x-.62*z-.37*island);
-    const grazing=showcase*(1-smooth(.73,3.52,hypot((x+197.2)*.91,(z-814.41)*.72)));
-    let h=height*(.74+.43*rand())*(.51+.41*low)*(.80+.2*cover)*(.57+.51*ridge)*(1-.13*grazing);
+    const graze=habitat.bite*(1-showcase);
+    const grazing=max(graze,showcase*(1-smooth(.73,3.52,hypot((x+197.2)*.91,(z-814.41)*.72))));
+    let h=height*(.74+.43*rand())*(.51+.41*low)*(.80+.2*cover)*(.57+.51*ridge)*(1-.13*grazing-.23*graze);
     let dry=sat(.49*ripeness+.36*s.tint+.34*(.46-moisture)+.11*island+.081*drift+(rand()-.5)*.27);
     const brome=.38*sin(.79*x+.413*z+.85*cos(x*.5-z*.61))+.32*sin(z*1.11-.43*x)+.21*sin(x*1.48+.71*z);
-    dry=sat(dry+showcase*.148+.48*brome-.154*showcase*smooth(.33,.75,cos(x*1.2-z*.62)));
+    dry=sat(dry+growth*.148+.48*brome-.154*growth*smooth(.33,.75,cos(x*1.2-z*.62))-.2*graze);
     let shade=.85+.33*rand()+.047*island;
     let variant=0;
     if(k===5){dry=.86+rand()*.14;shade*=.74;}
@@ -221,6 +205,12 @@ function scatter(cell,k,site,land,surfaceAt,ecology){
       const palette=showcase>.51&&rand()>.09?deerFlowers:moisture>.65?wetFlowers:sun<.49?woodFlowers:chalkFlowers;
       const flowerMix=.5+.186*sin(.486*x+.35*z)+.21*cos(.671*z-.89*x)+.096*sin(x*1.74+2.3*z);
       variant=select(palette,rand()<.16?rand():sat(flowerMix+.049*rand()));
+      if(showcase<.2&&rand()<.21){
+        if(s.y<11&&water>.53&&habitat.damp<.1&&hypot(x,z)>530)variant=35;
+        else if(moisture>.69)variant=34;
+        else if(sun<.46)variant=33;
+        else if(s.tint>.49||moisture<.29)variant=32;
+      }
       h=flowers[variant][1]*(.72+.32*rand())*(1-.42*grazing);
       shade=.89+rand()*.21;
     }
@@ -229,31 +219,26 @@ function scatter(cell,k,site,land,surfaceAt,ecology){
     blocks[variant].push(x,y-(k===5?.009:.036),z,h,cos(angle),sin(angle),dry,shade,
       k>=6?1:curl,k>=6?1:width/6*proportions[k],moisture,0);
   }
-  if(k===6&&abs(cell.i*tile+200)<18&&abs(cell.j*tile-813)<18){
-    for(const [x0,z0,r,n,h0] of woodrush){
-      const roll=stream(floor(x0*333+z0*131));
+  if(k>=6){
+    const ear=k===6;
+    for(const [x0,z0,r,h0,kind,n,seed,authored] of colonies.at(cell.i,cell.j)){
+      if(ear!==(kind<0))continue;
+      const roll=stream(authored?floor(ear?x0*333+z0*131:x0*157+z0*389):seed);
       for(let j=0;j<n;j++){
-        const u=j*2.4+roll(),d=r*sqrt((j+roll())/n),h=h0*(.81+roll()*.24);
+        const u=j*2.4+roll(),d=r*sqrt((j+roll())/n);
+        const h=h0*(ear?.81+roll()*.24:.76+roll()*.39);
         const x=x0+d*cos(u),z=z0+d*sin(u),a=roll()*tau;
-        if(floor(x/tile)!==cell.i||floor(z/tile)!==cell.j)continue;
+        const keep=authored||roll()<seedRetention[quality];
+        if(!keep)continue;
         const s=surfaceAt(x,z);
-        if(!s||s.grass<.24)continue;
+        if(!s||s.grass<.17||s.y<=.35||land.pondLevelAt?.(x,z)>s.y-.074)continue;
+        const env=colonies.field.sample(x,z,ecology.sample(x,z,site));
+        if(!authored&&(env.bite>.8||land.trailAt(x,z)>.12))continue;
         const y=land.fineHeight?.(x,z)??s.y;
-        blocks[j%4?0:1].push(x,y-.032,z,h,cos(a),sin(a),j%3?1.14:.96,.87,1,1,.54,0);
-      }
-    }
-  }
-  if(k===7&&abs(cell.i*tile+200)<18&&abs(cell.j*tile-813)<18){
-    for(const [x0,z0,variant,n,h0,r] of drifts){
-      const roll=stream(floor(x0*157+z0*389));
-      for(let j=0;j<n;j++){
-        const u=j*2.4+roll(),d=r*sqrt((j+roll())/n),h=h0*(.76+roll()*.39);
-        const x=x0+d*cos(u),z=z0+d*sin(u),a=roll()*tau;
-        if(floor(x/tile)!==cell.i||floor(z/tile)!==cell.j)continue;
-        const s=surfaceAt(x,z);
-        if(!s||s.grass<.17)continue;
-        const y=land.fineHeight?.(x,z)??s.y;
-        blocks[variant].push(x,y-.035,z,h,cos(a),sin(a),.5,.96,1,1,.56,0);
+        const variant=!ear?kind:authored?(j%4?0:1):-kind-2;
+        const dry=!ear?.5:authored?(j%3?1.14:.96):.96+.16*cos(a)-.59*env.moisture;
+        const light=authored?(ear?.87:.96):.97+.1*sin(a);
+        blocks[variant].push(x,y-.035,z,h,cos(a),sin(a),dry,light,1,1,env.moisture,0);
       }
     }
   }
@@ -265,65 +250,74 @@ export function createPrairie(scene,land,surfaceAt,ecology,woodland){
   garden.name='Hay meadows';
   (scene.getObjectByName('Ground cover')||scene).add(garden);
   garden.visible=false;
-  const pressed=createTracks(woodland);
+  const pressed=createTracks(woodland),colonies=meadowDrifts(land,ecology,woodland);
   const cells=new Map(),clip=new T.Matrix4(),frustum=new T.Frustum(),ball=new T.Sphere();
-  let sets,visits,activeCells=[];
+  let visits,activeCells=[],lastQuality;
+  const sets=[];
   const oldButterflies=scene.getObjectByName('Butterflies');
-  function build(){
-    return schedules.map(([reach,start,grid,cap],k)=>{
-      const kind=k===6?1:k===7?2:0;
-      const {lit,depth}=materials(new T.Vector3(start,reach,kind));
-      const variants=k===6?4:k===7?flowers.length:1;
-      const batches=[];
-      for(let i=0;i<variants;i++){
-        const geo=k===6?seedhead(i):k===7?flower(i):sheaf(k);
-        const mesh=new T.Mesh(geo,lit);
-        mesh.name=k===7?flowers[i][0]:k===6?['Cloud panicles','Oat spikelets','Foxtail ears','Bearded barley'][i]:
-          ['Fine grass','Tall sward','Hillside grass','Far drifts','Distant grass','Dry thatch'][k];
-        mesh.customDepthMaterial=depth;
-        mesh.castShadow=k===1||k>=6;
-        mesh.receiveShadow=true;
-        mesh.frustumCulled=false;mesh.visible=false;
-        const buffer=new T.InstancedInterleavedBuffer(new Float32Array(cap*12),12);
-        buffer.setUsage(T.DynamicDrawUsage);
-        for(const [name,index] of [['root',0],['phase',4],['form',8]])
-          geo.setAttribute(name,new T.InterleavedBufferAttribute(buffer,4,index));
-        geo.instanceCount=0;
-        garden.add(mesh);
-        batches.push({mesh,buffer,n:0});
-      }
-      return batches;
-    });
+  function build(k){
+    const [reach,start,,cap]=schedules[k];
+    const kind=k===6?1:k===7?2:0;
+    const band=new T.Vector3(start,reach,kind);
+    const {lit,depth}=materials(band);
+    const variants=k===6?4:k===7?flowers.length:1;
+    const batches=[];
+    for(let i=0;i<variants;i++){
+      const geo=k===6?seedhead(i):k===7?flower(i):sheaf(k);
+      const mesh=new T.Mesh(geo,lit);
+      mesh.name=k===7?flowers[i][0]:k===6?['Cloud panicles','Oat spikelets','Foxtail ears','Bearded barley'][i]:
+        ['Fine grass','Tall sward','Hillside grass','Far drifts','Distant grass','Dry thatch'][k];
+      mesh.customDepthMaterial=depth;
+      mesh.castShadow=k===1||k>=6;
+      mesh.receiveShadow=true;
+      mesh.frustumCulled=false;mesh.visible=false;
+      const buffer=new T.InstancedInterleavedBuffer(new Float32Array(cap*12),12);
+      buffer.setUsage(T.DynamicDrawUsage);
+      for(const [name,index] of [['root',0],['phase',4],['form',8]])
+        geo.setAttribute(name,new T.InterleavedBufferAttribute(buffer,4,index));
+      geo.instanceCount=0;
+      garden.add(mesh);
+      batches.push({mesh,buffer,n:0,band});
+    }
+    return batches;
   }
   let last=new T.Vector3(1e6,1e6,1e6),rotation=new T.Quaternion(),zoom;
   const site={};
   function update(camera,time,dt,hour,quality){
     const pos=camera.position;
-    garden.visible=quality===3&&pos.y<404;
-    if(oldButterflies)oldButterflies.material.visible=quality!==3;
+    const cinematic=quality===3,reach=meadowReach[quality];
+    garden.visible=pos.y<(cinematic?404:225);
+    if(oldButterflies)oldButterflies.material.visible=quality<2;
     pressed(pos,time,garden.visible);
     if(!garden.visible)return;
-    sets??=build();
-    visits??=pollinators(garden);
-    if(last.distanceToSquared(pos)<.015&&abs(rotation.dot(camera.quaternion))>.99999&&zoom===camera.projectionMatrix.elements[0]){
-      visits(activeCells,hour);return;
+    if(quality>=2)visits??=pollinators(garden);
+    const visit=()=>visits?.(activeCells,quality>=2?hour:0);
+    if(lastQuality===quality&&last.distanceToSquared(pos)<.015&&abs(rotation.dot(camera.quaternion))>.99999&&zoom===camera.projectionMatrix.elements[0]){
+      visit();return;
+    }
+    if(lastQuality!==quality){
+      for(const cell of cells.values()){
+        cell.data[6]=cell.data[7]=cell.visitors=undefined;
+      }
+      lastQuality=quality;
     }
     last.copy(pos);rotation.copy(camera.quaternion);zoom=camera.projectionMatrix.elements[0];
     clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
     frustum.setFromProjectionMatrix(clip,camera.coordinateSystem,camera.reversedDepth);
     const ix=floor(pos.x/tile),iz=floor(pos.z/tile),visible=[];
     if(cells.size>3450)for(const [id,c] of cells)if(abs(c.i-ix)>30||abs(c.j-iz)>30)cells.delete(id);
-    for(let j=iz-29;j<=iz+29;j++)for(let i=ix-29;i<=ix+29;i++){
+    const limit=cinematic?233:44*reach*1.05+8,span=cinematic?29:ceil(limit/tile);
+    for(let j=iz-span;j<=iz+span;j++)for(let i=ix-span;i<=ix+span;i++){
       const x=(i+.5)*tile,z=(j+.5)*tile,id=i+j*4096;
       const dx=x-pos.x,dz=z-pos.z,d2=dx*dx+dz*dz;
-      if(d2>233**2)continue;
+      if(d2>limit**2)continue;
       let c=cells.get(id);
       if(!c){
         c={i,j,y:land.heightAt(x,z),data:[]};
         cells.set(id,c);
       }
       const d=sqrt(d2+(c.y-pos.y)**2);
-      if(d>233||c.y< -7)continue;
+      if(d>limit||c.y< -7)continue;
       ball.center.set(x,c.y+.45,z);ball.radius=9;
       if(!frustum.intersectsSphere(ball))continue;
       c.dist=d;
@@ -331,12 +325,18 @@ export function createPrairie(scene,land,surfaceAt,ecology,woodland){
     }
     visible.sort((a,b)=>a.dist-b.dist);
     const planes=frustum.planes;
-    for(const [k,set] of sets.entries()){
-      const end=schedules[k][0]*1.05;
+    for(let k=0;k<schedules.length;k++){
+      if(!cinematic&&k<6){
+        if(sets[k])for(const batch of sets[k])batch.mesh.visible=false;
+        continue;
+      }
+      const set=sets[k]??=build(k);
+      const end=schedules[k][0]*reach*1.05;
+      set[0].band.set(schedules[k][1]*reach,schedules[k][0]*reach,set[0].band.z);
       for(const batch of set)batch.n=0;
       for(const cell of visible){
         if(cell.dist>end+8)break;
-        const blocks=cell.data[k]??=scatter(cell,k,site,land,surfaceAt,ecology);
+        const blocks=cell.data[k]??=scatter(cell,k,site,land,surfaceAt,ecology,colonies,quality);
         for(let j=0;j<blocks.length;j++){
           const src=blocks[j];
           if(!src)continue;
@@ -368,7 +368,7 @@ export function createPrairie(scene,land,surfaceAt,ecology,woodland){
       }
     }
     activeCells=visible;
-    visits(activeCells,hour);
+    visit();
   }
   return {update};
 }

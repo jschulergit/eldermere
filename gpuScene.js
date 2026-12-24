@@ -114,6 +114,13 @@ fn flap(v:Vertex,angles:vec2f)->vec3f{
   let arm=vec2f(min(span,v.uv.y)-v.uv.x,max(0.,span-v.uv.y));
   return vec3f(v.pos.w*(v.uv.x+dot(cos(angles),arm)),v.pos.y+dot(sin(angles),arm),v.pos.z);
 }
+// The distant rig stores two poses per vertex. Interpolate the feeding
+// pose before applying stride, hoof lift and tail movement in local space.
+fn herdPose(v:Vertex,m:vec4f)->vec4f{
+  let gait=v.pos.w;
+  let lower=vec3f(0.,v.uv)*m.x;
+  return vec4f(v.pos.xyz+lower+vec3f(v.norm.w*m.w,max(0.,gait*m.z),gait*m.y),1.);
+}
 fn surface(v:Vertex,b:mat4x4f,prior:mat4x4f)->Surface{
   let a=actors[v.id];let k=u32(a.info.x);
   let local=vec4f(v.pos.xyz,1.);
@@ -186,9 +193,23 @@ fn surface(v:Vertex,b:mat4x4f,prior:mat4x4f)->Surface{
     let old=windAt(history,g.lastEye.w)*sway;
     world+=vec3f(w.x,0.,w.y);history+=vec3f(old.x,0.,old.y);
   }else if(k==6u){
-    let gait=v.pos.w*sin(a.extra.x+v.norm.w)*a.extra.y;
-    world+=a.world[2].xyz*gait;
-    history+=a.previous[2].xyz*(v.pos.w*sin(a.extra.x-8.*(g.eye.w-g.lastEye.w)+v.norm.w)*a.extra.y);
+    world=(a.world*herdPose(v,a.extra)).xyz;
+    history=(a.previous*herdPose(v,bones[u32(a.info.y)].old[0])).xyz;
+    uv=vec2f(0.);
+    let flank=v.pigment.w>=2.;
+    let amount=v.pigment.w-select(0.,2.,flank);
+    pigment=vec4f(min(vec3f(1.),v.pigment.rgb*mix(vec3f(1.),a.tint.rgb,amount)),1.);
+    let pattern=a.tint.w;
+    if(flank&&pattern>0.){
+      let band=v.pos.z+.055*sin(11.*v.pos.y+pattern+6.*v.pos.x);
+      var piebald=band< -.21;
+      if(pattern>4.5){piebald=abs(band)>.18&&v.pos.y<.61;}
+      else if(pattern>3.5){piebald=band>.19;}
+      else if(pattern>2.5){piebald=band<.1&&v.pos.y<.64;}
+      else if(pattern>1.5){piebald=abs(band)<.17;}
+      let mark=select(vec3f(.88,.77,.57),vec3f(.097,.047,.03),a.tint.b>2.);
+      if(piebald){pigment=vec4f(mix(pigment.rgb,mark,.91),1.);}
+    }
   }
   var out:Surface;
   out.point=world;out.normal=n;out.uv=uv;out.pigment=pigment;out.params=mask;out.kind=k;
@@ -234,11 +255,11 @@ fn reject(s:Surface,alpha:f32)->bool{
   let alpha=textureSampleGrad(baseColour,repeatS,canopyUV(s),dpdx(s.uv),dpdy(s.uv)).a;
   if(reject(s,alpha)){discard;}
 }
-// The stag skin has six authored zones: undercoat, eyes and muzzle,
-// ear cartilage, antlers, hooves, and individual tapered guard hairs.
+// All six mammals share six authored zones: undercoat, eyes and muzzle,
+// ear cartilage, antlers or horns, hooves, and individual tapered guard hairs.
 // The guard triangles inherit the skin normal on *both* sides. Winding
 // changes around the silhouette and must not turn the rim black.
-fn hartLight(s:Surface,dx:vec3f,dy:vec3f,uvx:vec2f,uvy:vec2f,grain:f32,dg:vec2f)->vec3f{
+fn coatLight(s:Surface,dx:vec3f,dy:vec3f,uvx:vec2f,uvy:vec2f,grain:f32,dg:vec2f)->vec3f{
   let zone=s.params.x;
   let wet=zone>.5&&zone<1.5;
   let eye=wet&&s.params.y>.5;
@@ -396,7 +417,6 @@ struct Output { @location(0) color:vec4f, @location(1) motion:vec2f }
 @fragment fn colourFS(s:Surface,@builtin(front_facing) front:bool)->Output{
   let p=s.point;
   let tree=s.kind==1u;let wood=tree&&s.params.x<0.;
-  let cloth=s.kind==3u;
   let sampleUV=canopyUV(s);
   let tex=textureSampleGrad(baseColour,repeatS,sampleUV,dpdx(s.uv),dpdy(s.uv));
   let dx=dpdx(p);let dy=dpdy(p);let uvx=dpdx(s.uv);let uvy=dpdy(s.uv);
@@ -405,16 +425,13 @@ struct Output { @location(0) color:vec4f, @location(1) motion:vec2f }
   let dg=vec2f(dpdx(gain),dpdy(gain));
   if(reject(s,tex.a)||(g.size.z<0.&&p.y<g.moon.w-.012)){discard;}
   if(s.kind==14u){
-    let radiance=hartLight(s,dx,dy,uvx,uvy,gain,dg);
+    let radiance=coatLight(s,dx,dy,uvx,uvy,gain,dg);
     return Output(vec4f(haze(radiance,p),1.),velocity(s.currentClip,s.oldClip));
   }
   var base=s.pigment.rgb;
   let facing=normalize(g.eye.xyz-p);
   var n=normalize(s.normal+vec3f(0.,.000001,0.));
   let leaf=(tree&&!wood)||s.kind==4u||s.kind==2u;
-  let hair=cloth&&(s.params.x<.5||s.params.x>4.5);
-  let wet=cloth&&s.params.x>.5&&s.params.x<1.5;
-  let ear=cloth&&s.params.x>1.5&&s.params.x<2.5;
   if(!front&&leaf){n=-n;}
   let mapped=finish.surface.w>0.;
   if(mapped&&dot(n,facing)<0.){n=-n;}
@@ -444,12 +461,6 @@ struct Output { @location(0) color:vec4f, @location(1) motion:vec2f }
     let side=textureSampleGrad(normalTex,repeatS,tile.zy,u.zy,v.zy).xy-.5;
     let face=textureSampleGrad(normalTex,repeatS,tile.xy,u.xy,v.xy).xy-.5;
     n=normalize(n+1.56*(vec3f(top.x,0.,top.y)*w.y+vec3f(0.,side.y,side.x)*w.x+vec3f(face,0.)*w.z));
-  }else if(cloth){
-    base*=max(.4,1.+gain*select(.43,1.77,hair||ear));
-    let a1=cross(dy,n);let a2=cross(n,dx);let area=dot(dx,a1);
-    let grad=sign(area)*(dg.x*a1+dg.y*a2);
-    n=normalize(n*max(1.e-9,abs(area))-select(.00011,.00072,hair||ear)*grad);
-    if(s.params.x>4.5&&!front){n=-n;}
   }else{
     // Solve the UV frame once for relief, filtered grain and lighting.
     let a=cross(dy,n);let b=cross(n,dx);
@@ -570,16 +581,6 @@ struct Output { @location(0) color:vec4f, @location(1) motion:vec2f }
     rgb+=base*key*(.022+.092*max(0.,-incidence)+.06*pow(max(0.,-dot(facing,g.sun.xyz)),3.));
     if(tree||s.kind==2u){rgb*=vec3f(.57,.70,.74);}
   }
-  if(hair){
-    let rim=1.-clamp(dot(n,facing),0.,1.);
-    let scatter=.036+.32*pow(max(0.,-dot(g.sun.xyz,facing)),2.)+.14*max(0.,incidence);
-    rgb=rgb*.85+key*scatter*pow(rim,2.7)*sqrt(base+vec3f(.068,.044,.024))*.8;
-  }
-  if(ear){rgb+=vec3f(.225,.038,.012)*key*.55*max(0.,-incidence);}
-  if(wet){
-    let reflected=reflect(-facing,n);
-    rgb+=key*(vec3f(.024,.044,.057)*smoothstep(.2,.88,reflected.y)+.71*pow(max(0.,dot(reflected,g.sun.xyz)),68.));
-  }
   rgb+=lamplight(p,n,base,rough)*ao;
   if(finish.grain.z>0.){
     rgb+=base*interiorLight(p,n,finish.grain.z)*ao;
@@ -639,13 +640,16 @@ function uploadGeometry(d,g,o){
   const P=a.position,N=a.normal,C=a.color,A=a.pelage,uv=A||a.uv||a.arbUv;
   const extra=a.wingJoints||a.flex||a.plantFlex||a.heat||a.lanternGlass||a.gaitWeight;
   const deer=A&&o.name==='deer';
+  const radii=deer?[.0205,.019,.028]:o.userData.orbitRadii;
   // Iris and pupil are inset ellipsoids on the model. Their reflected
   // image belongs to a single outer cornea, centred on the orbit bone.
-  const eyes=deer?o.skeleton.bones.map((bone,i)=>{
+  const eyes=A&&radii?o.skeleton.bones.map((bone,i)=>{
     if(!bone.name.startsWith('Orbit '))return null;
     const bind=o.skeleton.boneInverses[i].clone().invert();
-    const center=new T.Vector3().setFromMatrixPosition(bind).applyMatrix4(o.bindMatrixInverse);
-    center.x*=.94;
+    // Attached skins refresh bindMatrixInverse in world space each frame.
+    // The coat is cached in its original local bind pose.
+    const center=new T.Vector3().setFromMatrixPosition(bind).applyMatrix4(o.bindMatrix.clone().invert());
+    if(deer)center.x*=.94;
     return center;
   }):null;
   for(let j=0,r=0;j<n;j++,r+=14){
@@ -653,14 +657,14 @@ function uploadGeometry(d,g,o){
     data[r+3]=A?A.getZ(j):extra?extra.getX(j):0;
     data[r+4]=N?.getX(j)||0;data[r+5]=N?N.getY(j):1;data[r+6]=N?.getZ(j)||0;
     data[r+7]=a.bedDepth?.getX(j)||a.gaitWeight?.getY(j)||0;
-    if(deer){
+    if(A){
       const zone=A.getZ(j);
       // Eye globes are bound to Orbit bones while the nose shares Skull.
       // The groom appends one root-root-tip triangle per guard hair.
       if(zone===1){
-        const eye=eyes[a.skinIndex.getX(j)];
+        const eye=eyes?.[a.skinIndex.getX(j)];
         if(eye){
-          const x=(data[r]-eye.x)/(.0205**2),y=(data[r+1]-eye.y)/(.019**2),z=(data[r+2]-eye.z)/(.028**2);
+          const x=(data[r]-eye.x)/radii[0]**2,y=(data[r+1]-eye.y)/radii[1]**2,z=(data[r+2]-eye.z)/radii[2]**2;
           const d=Math.max(1.e-5,Math.hypot(x,y,z));
           data[r+4]=x/d;data[r+5]=y/d;data[r+6]=z/d;data[r+7]=1;
         }
@@ -675,6 +679,12 @@ function uploadGeometry(d,g,o){
       data[r+8]=.034*(N.getZ(j)+.44*N.getX(j))+.008*P.getX(j);
     }
     data[r+10]=C?C.getX(j):1;data[r+11]=C?C.getY(j):1;data[r+12]=C?C.getZ(j):1;data[r+13]=1;
+    if(a.herdMotion){
+      // These untextured silhouettes use the UV channels for sagittal
+      // pose deltas. Encode the flank flag above the tint's [0,1] range.
+      data[r+8]=a.grazingDelta.getY(j);data[r+9]=a.grazingDelta.getZ(j);
+      data[r+13]=a.gaitWeight.getZ(j)+2*a.gaitWeight.getW(j);
+    }
   }
   buffer.unmap();
   const indices=g.index?.array||Uint32Array.from({length:n},(_,i)=>i);
@@ -686,7 +696,7 @@ function uploadGeometry(d,g,o){
       raw[8*j+k]=a.skinIndex.array[j*4+k];
       raw[8*j+4+k]=Math.round(a.skinWeight.getComponent(j,k)*65535);
     }
-    if(deer){
+    if(A){
       // Keep the fourth homogeneous component exactly one. Independent
       // unorm rounding can otherwise shift a root by a centimetre this
       // far from the world origin, even with a stationary skeleton.
@@ -709,7 +719,7 @@ function materialType(o){
   if(o.material.name==='Architecture · solid')return 13;
   if(a.wingAngles)return 10;
   if(o.material.userData?.rockMaps)return 9;
-  if(a.pelage)return o.name==='deer'?14:3;
+  if(a.pelage)return 14;
   if(a.treeInfo)return 2;
   if(a.arbBand)return 1;
   if(a.plantFlex||a.bladeRoot)return 4;
@@ -850,15 +860,23 @@ export function sceneMeshes(device,globals,images,scene){
       const opaque=!forest&&!m.alphaTest&&(!m.map||m.aoMap||m.userData.detailNormal||type===9);
       calls.push({geo,set,offset:used*4,shadow:o.castShadow,opaque:!!opaque});
       const treeLevel=o.userData.arborLevel??0;
-      const motion=o.isInstancedMesh&&!forest&&n<2800;
+      const motion=o.isInstancedMesh&&!forest&&!a.herdMotion&&n<2800;
       if(motion&&(!actor.array||actor.array.length<n*16))actor.array=new Float32Array(o.instanceMatrix.array.length);
       if(a.wingAngles)actor.flap??=new Float32Array(a.wingAngles.array.length);
+      if(a.herdMotion&&joints+n>BONES)throw Error('Herd pose capacity exceeded');
       for(let i=0;i<n;i++){
         if(o.isInstancedMesh){o.getMatrixAt(i,I);M.multiplyMatrices(o.matrixWorld,I);}
         else M.copy(o.matrixWorld);
         const at=used++*48;
         M.toArray(actors,at);
-        if(motion&&actor.tick===tick-1&&i<actor.count)actors.set(actor.array.subarray(i*16,i*16+16),at+16);
+        // Streaming reorders the compact herd batches. History follows
+        // the animal's identity so a slot swap cannot produce a long streak.
+        const member=a.herdMotion&&o.userData.members[i];
+        const priorFrame=member&&prior.get(member);
+        const continuous=priorFrame?.tick===tick-1;
+        if(member){
+          (continuous?priorFrame.matrix:M).toArray(actors,at+16);
+        }else if(motion&&actor.tick===tick-1&&i<actor.count)actors.set(actor.array.subarray(i*16,i*16+16),at+16);
         else (o.isInstancedMesh||actor.tick!==tick-1?M:actor.matrix).toArray(actors,at+16);
         if(motion)M.toArray(actor.array,i*16);
         const c=o.instanceColor||a.herdColor;
@@ -877,6 +895,15 @@ export function sceneMeshes(device,globals,images,scene){
         const p=a.treeInfo||a.arbBand||a.herdMotion||a.wingAngles;
         actors[at+44]=p?.getX(i)||0;actors[at+45]=p?.getY(i)||0;
         actors[at+46]=p?.itemSize>=3?p.getZ(i):0;actors[at+47]=p?.itemSize===4?p.getW(i):0;
+        if(member){
+          const prev=priorFrame||{matrix:new T.Matrix4(),pose:new Float32Array(4)};
+          if(!priorFrame)prior.set(member,prev);
+          actors[at+35]=c.getW(i);
+          actors[at+37]=joints;
+          const current=actors.subarray(at+44,at+48);
+          palette.set(continuous?prev.pose:current,joints++*32+16);
+          prev.matrix.copy(M);prev.pose.set(current);prev.tick=tick;
+        }
         if(a.wingAngles){
           for(let j=0;j<2;j++){
             actors[at+46+j]=actor.tick===tick-1&&i<actor.count?actor.flap[i*2+j]:actors[at+44+j];
