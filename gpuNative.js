@@ -43,7 +43,6 @@ export async function openGPU(canvas){
   }
 }
 
-const shifts=[[.5,.3333],[.25,.6667],[.75,.1111],[.125,.4444],[.625,.7778],[.375,.2222],[.875,.5556],[.0625,.8889]];
 export async function createNative({device,surface,format},inputs){
   const {camera,canvas,light,sun,ambient,scene,trees,meter}=inputs;
   const timers=gpuTimers(device,meter.put);
@@ -103,9 +102,9 @@ export async function createNative({device,surface,format},inputs){
     shadowMaps=sizes.map((n,i)=>gpuImage(device,n,n,'depth32float','Sun visibility '+i));
     const [sunView,middle,horizon]=shadowMaps.map(t=>t.createView());
     const visibility=z.resize(w,h,depth);
-    const common=buffer=>bind(device,globals,[{buffer},visibility,sunView,filter,...lights,middle,horizon]);
+    const common=buffer=>bind(device,globals,[{buffer},visibility,sunView,filter,...lights.bindings,middle,horizon]);
     full=common(uniforms);
-    cast=castBuffers.map(buffer=>bind(device,globals,[{buffer},visibility,dummy,filter,...lights,dummy,dummy]));
+    cast=castBuffers.map(buffer=>bind(device,globals,[{buffer},visibility,dummy,filter,...lights.bindings,dummy,dummy]));
     const color=hdr.createView(),motion=velocity.createView(),d=depth.createView();
     const ratio=Math.min(1,[512,800,1152,1536][frame.quality]/Math.max(w,h));
     const mw=Math.max(1,Math.round(w*ratio)),mh=Math.max(1,Math.round(h*ratio));
@@ -137,8 +136,9 @@ export async function createNative({device,surface,format},inputs){
     const movement=eye.distanceTo(priorPosition),rotation=Math.abs(priorRotation.dot(camera.quaternion));
     const valid=lastFov===camera.fov&&movement<6&&rotation>.968&&Math.abs(light.night-lastNight)<.074;
     const check=valid&&movement<.52&&rotation>.9991&&frameId%13!==0;
-    const pm=camera.projectionMatrix,offset=shifts[frameId%8];
-    if(quality){pm.elements[8]=(offset[0]-.5)*2/w;pm.elements[9]=(offset[1]-.5)*2/h;}
+    // Keep the same pixel centres for geometry, motion and the mirror.
+    // Edge smoothing happens in the resolve, before temporal accumulation.
+    const pm=camera.projectionMatrix;
     vp.multiplyMatrices(pm,camera.matrixWorldInverse);
     vp.toArray(data,0);(valid?oldVP:vp).toArray(data,16);matrix.copy(vp).invert().toArray(data,32);
     // Fit a detailed contact map, a valley map and a horizon map. Anchor
@@ -183,6 +183,7 @@ export async function createNative({device,surface,format},inputs){
     const plane=frame.plane=waterLevel(eye);
     position(light.moon,104,plane);
     data.set([settings.exposure,camera.userData.meadowFocus?camera.userData.stagRange:0,dt,+valid],108);
+    if(light.night>.003)lights.update();
     device.queue.writeBuffer(uniforms,0,data);
     depthData.set(data);
     for(let i=1;i<=2;i++){
@@ -214,7 +215,7 @@ export async function createNative({device,surface,format},inputs){
       },cast[i]);
     }
     if(plane>=0)pass('Water reflections',mirrorPass,p=>{
-      ground.draw(p,frame);world.draw(p,frame);
+      ground.reflect(p);world.draw(p,frame);effects.reflect(p);
     },reflected);
     pass('Terrain',attachments[0],ground.draw);
     pass('Objects and wildlife',attachments[1],world.draw);
@@ -224,7 +225,6 @@ export async function createNative({device,surface,format},inputs){
     post.render(pass,surface.getCurrentTexture().createView(),frameId%2);
     timers.submit(encoder);
     meter.refresh(frame,{terrain:ground.stats,scene:world.stats,prairie:grass.stats});
-    pm.elements[8]=pm.elements[9]=0;
     priorPosition.copy(eye);priorRotation.copy(camera.quaternion);oldVP.copy(vp);
     lastNight=light.night;priorClock=clock;lastFov=camera.fov;frameId++;
   }

@@ -75,7 +75,15 @@ fn planarReflection(point:vec3f,slope:vec2f,fallback:vec3f)->vec3f{
     let footprint=vec2f(.47,1.05+1.9*smoothstep(8.,78.,distanceToPlane))/vec2f(textureDimensions(shoreMirror));
     let a=textureSampleLevel(shoreMirror,waterClamp,lookup+footprint,0.);
     let b=textureSampleLevel(shoreMirror,waterClamp,lookup-footprint,0.);
-    reflected=.46*reflected+.27*(a+b);
+    if(g.sky.w>1.5){
+      // Fill the gap between the outer taps so subpixel windows do not
+      // switch on and off as ripples carry them through the footprint.
+      let c=textureSampleLevel(shoreMirror,waterClamp,lookup+.5*footprint,0.);
+      let e=textureSampleLevel(shoreMirror,waterClamp,lookup-.5*footprint,0.);
+      reflected=.32*reflected+.14*(a+b)+.2*(c+e);
+    }else{
+      reflected=.46*reflected+.27*(a+b);
+    }
   }
   let normal=normalize(vec3f(slope.x,1.,slope.y));
   let sky=skyRadiance(reflect(normalize(delta),normal));
@@ -177,22 +185,43 @@ fn linearDepth(z:f32)->f32{return g.clip.x*g.clip.y/(g.clip.x+(g.clip.y-g.clip.x
   let prev=uv-motion;
   let old=textureSampleLevel(history,smoothS,prev,0.);
   let limit=vec2i(g.size.xy)-1;
-  var sum=vec3f(0.);var sq=vec3f(0.);
+  var sum=vec3f(0.);var sq=vec3f(0.);var gradient=vec2f(0.);
   for(var y=-1;y<2;y++){for(var x=-1;x<2;x++){
     let t=textureLoad(lit,clamp(p+vec2i(x,y),vec2i(0),limit),0).rgb;
     sum+=t;sq+=t*t;
+    gradient+=vec2f(f32(x),f32(y))*sqrt(max(0.,lum(t)));
   }}
   let mean=sum/9.;
   let dev=sqrt(max(vec3f(.000001),sq/9.-mean*mean));
-  let prior=clamp(old.rgb,mean-dev*1.31-.002,mean+dev*1.31+.002);
+  // Smooth stair steps along the edge, preserving details across it.
+  // Very thin foliage has little coherent gradient. Use a bounded fraction
+  // of the neighbourhood mean on these isolated samples instead.
+  let contrast=lum(dev)/(.038+lum(mean));
+  let edge=smoothstep(.085,.43,contrast);
+  var current=now.rgb;
+  if(g.sky.w==0.){
+    current=mix(current,mean,.27*smoothstep(.028,.26,lum(dev)));
+  }else if(edge>.001){
+    let magnitude=length(gradient);
+    let tangent=vec2f(-gradient.y,gradient.x)*(.95/max(.001,magnitude))/g.size.xy;
+    let a=textureSampleLevel(lit,smoothS,uv+tangent,0.).rgb;
+    let b=textureSampleLevel(lit,smoothS,uv-tangent,0.).rgb;
+    let isolated=smoothstep(.52,1.85,abs(lum(current-mean))/max(.001,lum(dev)));
+    let along=mix(current,(a+b)*.5,.64*smoothstep(.04,.28,magnitude));
+    // Preserve a bright point's core and spread a little of its light to
+    // neighbouring pixels, including when its footprint is below one pixel.
+    let core=smoothstep(.055,.43,lum(current-mean));
+    current=mix(current,mix(along,mean,.12+.34*isolated),edge*(1.-.54*core));
+  }
+  let prior=clamp(old.rgb,mean-dev*1.65-.002,mean+dev*1.65+.002);
   let expected=g.prevVP*(g.invVP*vec4f(uv*vec2f(2.,-2.)+vec2f(-1.,1.),z,1.));
   let dz=abs(exp2(old.a*14.)-1.-expected.w*distance)/max(distance,1.);
   var trust=g.lens.w*(1.-smoothstep(.016,.085,dz));
   if(any(abs(prev-.5)>vec2f(.499))||now.a<=0.||g.sky.w==0.){trust=0.;}
   let pixels=length(motion*g.size.xy);
-  let change=abs(lum(prior)-lum(now.rgb));
+  let change=abs(lum(prior)-lum(current));
   let amount=trust*mix(.907,.51,smoothstep(.6,21.,pixels))*(1.-.74*smoothstep(.069,.67,change));
-  let color=mix(mix(now.rgb,prior,amount),mean,(.044+.23*(1.-trust))*smoothstep(.028,.26,lum(dev)));
+  let color=mix(current,prior,amount);
   return vec4f(color,log2(1.+distance)/14.);
 }
 `;

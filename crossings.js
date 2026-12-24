@@ -140,7 +140,7 @@ export function crossing(kit,bridge){
       for(let k=1;k<strips.length;k++){
         const l=strips[k-1],r=strips[k];
         const u=l< -2.5&&detail?.5:1,v=r>2.5&&detail?.5:1;
-        surface('paving',0xddc9ac,l,r,lo,hi,height(lo),height(hi),
+        surface('deck',0xddc9ac,l,r,lo,hi,height(lo),height(hi),
           [[l,lo],[l,hi],[r,hi],[r,lo]],[u,u,v,v]);
       }
       if(!detail)continue;

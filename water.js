@@ -130,6 +130,8 @@ function pondSurface(scene,data,u){
 }
 export function water(scene,data,light,buffers){
   const mirror=new T.PerspectiveCamera(), vp=new T.Matrix4(),dir=new V();
+  mirror.userData.waterReflection=true;
+  mirror.userData.heightMap=data.heightMap;
   setDepthMode(mirror,buffers.reversed);
   const rt=new T.WebGLRenderTarget(800,450,{type:buffers.color,depthTexture:new T.DepthTexture(800,450,buffers.depth)});
   const u={reflection:{value:rt.texture},heightAtlas:{value:data.heightMap},waves:{value:ripples()},clock:{value:0},sun:{value:light.solar},moon:{value:light.moon},mirrorVP:{value:vp},gold:{value:0}};
@@ -174,6 +176,7 @@ export function water(scene,data,light,buffers){
   const skip=['Ground cover','Wildlife','Small stones','Riparian grass'].map(name=>scene.getObjectByName(name)).filter(Boolean);
   let frame=0;
   function reflectScene(renderer,cam,level,target,transform){
+      mirror.userData.waterLevel=level;
       mirror.position.copy(cam.position);mirror.position.y=2*level-cam.position.y;
       cam.getWorldDirection(dir);dir.y*=-1;
       mirror.lookAt(dir.add(mirror.position));

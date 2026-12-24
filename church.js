@@ -12,6 +12,7 @@ const sub=(u,v)=>[u[0]-v[0],u[1]-v[1],u[2]-v[2]];
 const cross=(u,v)=>[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
 const unit=u=>mul(u,1/(hypot(...u)||1));
 const axes=[-1,1];
+const prioryYaw=.034;
 
 function surfaces(time){
   const lib={},pending=[];
@@ -24,16 +25,30 @@ function surfaces(time){
     textures.set(k,t);
     return t;
   }
-  // A second, much finer relief map preserves close-range grain and tool marks.
+  // The candles are in nave coordinates. Rotate the final mapped normal
+  // into that frame and preserve a little warm bounce on the unlit side.
+  const candleLight=`
+    vec3 prioryDirection(vec3 v){
+      const float c=${cos(prioryYaw)},s=${sin(prioryYaw)};
+      return vec3(c*v.x-s*v.z,v.y,s*v.x+c*v.z);
+    }
+    float prioryPool(vec3 n,vec3 fromLight,float falloff){
+      float r2=dot(fromLight,fromLight);
+      float facing=max(0.,-dot(n,fromLight)*inversesqrt(r2+.006));
+      return (.22+.94*facing)/(1.+r2*falloff);
+    }
+  `;
   const injection=`
     vec3 localP = prioryLocal;
+    vec3 localN = prioryDirection(inverseTransformDirection(normal,viewMatrix));
     float interior = (1.-smoothstep(5.2,6.1,abs(localP.x)))*(1.-smoothstep(9.85,10.56,abs(localP.z)))*(1.-smoothstep(10.,15.,localP.y+abs(localP.x)*.51));
     vec3 pixelLight = vec3(.0);
-    vec3 altarGlow = localP-vec3(sign(localP.x)*1.9,2.6,-6.77);
+    float aisleSide=localP.x<0.?-1.:1.;
+    vec3 altarGlow = localP-vec3(aisleSide*1.9,2.6,-6.77);
     vec3 lamp = localP-(localP.z>-.7?vec3(0.,7.13,2.35):vec3(0.,10.35,-3.75));
-    vec3 taper = vec3(abs(localP.x)-4.41,localP.y-3.83,mod(localP.z,4.16)-2.08);
+    vec3 taper = vec3(localP.x-aisleSide*4.41,localP.y-3.83,mod(localP.z,4.16)-2.08);
     float flicker=1.+.026*sin(prioryClock*4.8+localP.z)+.011*sin(prioryClock*9.7+localP.y);
-    float warmth=.82/(1.+dot(altarGlow,altarGlow)*.62)+.71/(1.+dot(lamp,lamp)*.36)+.79/(1.+dot(taper,taper)*1.64);
+    float warmth=.82*prioryPool(localN,altarGlow,.62)+.71*prioryPool(localN,lamp,.36)+.79*prioryPool(localN,taper,1.64);
     pixelLight+=vec3(1.,.516,.147)*warmth*flicker*(1.+night*.65);
     pixelLight+=night*vec3(.12,.056,.021);
     float reflectedBlue=1.-smoothstep(0.,5.5,abs(localP.x)-.3+abs(localP.z+8.)*.43);
@@ -49,7 +64,7 @@ function surfaces(time){
   const burnish=`
     vec3 vv=normalize(vViewPosition);
     vec3 refRay=inverseTransformDirection(reflect(-vv,normal),viewMatrix);
-    vec3 rel=vec3(.99942*refRay.x-.034*refRay.z,refRay.y,.034*refRay.x+.99942*refRay.z);
+    vec3 rel=prioryDirection(refRay);
     float edge=pow(1.-max(.0,dot(vv,normal)),3.);
     vec3 wear=texture2D(chiselMap,vNormalMapUv*vec2(.21,.74)).rgb;
     float patina=smoothstep(.44,.69,wear.g*.6+wear.r*.4);
@@ -69,6 +84,7 @@ function surfaces(time){
   for(const [k,s,rough,metal] of [['ashlar',1.16,.84,0],['stone',1.12,.81,0],['slate',.85,.64,.11],['timber',1.28,.72,0],['flagstone',.76,.49,.03],['weave',.48,.9,0],['brass',.15,.32,.48]]){
     const solid=k==='brass';
     const material=lib[k]=new BuildingSurface({...base,name:'Priory · '+k,roughness:rough,metalness:metal,map:solid?null:tex(k),normalMap:solid?fine:tex(k,true),normalScale:new T.Vector2(s,s)});
+    material.userData.priory=true;
     if(k==='timber')material.detail(grain,3.68,.77);
     else material.detail(fine,k==='stone'?3.28:5.63,.59);
     if(solid){material.emissive.setHex(0x6b350b);material.emissiveIntensity=.08;}
@@ -79,7 +95,7 @@ function surfaces(time){
       p.uniforms.prioryClock=time;p.uniforms.chiselMap={value:fine};
       p.uniforms.night=afterDark;
       p.vertexShader='varying vec3 prioryLocal;\n'+p.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nprioryLocal=position;');
-      p.fragmentShader='uniform sampler2D chiselMap; uniform float prioryClock,night; varying vec3 prioryLocal;\n'+p.fragmentShader
+      p.fragmentShader='uniform sampler2D chiselMap; uniform float prioryClock,night; varying vec3 prioryLocal;\n'+candleLight+p.fragmentShader
        .replace('#include <opaque_fragment>',injection+(solid?burnish:'')+'\n#include <opaque_fragment>');
     };
   }
@@ -98,9 +114,9 @@ export function createChurch(scene){
   porch.source([-153.65,7.17,35.97],1.86,6.81);
   for(const s of [-1,1])for(let i=-2;i<=2;i++)
     porch.source([-154+6*s,8.1,25+i*4.15],.49,4.32);
-  for(const key of ['ashlar','stone','timber','flagstone'])lightField(lib[key]);
+  for(const key of ['ashlar','stone','timber','flagstone','slate','weave','brass'])lightField(lib[key]);
   const church=new T.Group();
-  church.position.set(-154,5,25);church.rotation.y=.034;church.name='Priory of the Star';
+  church.position.set(-154,5,25);church.rotation.y=prioryYaw;church.name='Priory of the Star';
   scene.add(church);
   const stone=0xcfbfa3, limestone=0xf1dfba, dark=0x786956, grey=0xafaa9e, chalk=0xefe6cf;
   const oak=0x874e2e, walnut=0x502e21, brass=0xebb457, gilt=0xffd681, lead=0x292b32;

@@ -1,21 +1,16 @@
-import {townIrradiance,villageIrradiance} from './lamps.js';
+import {lightGrid,movingWicks} from './lamps.js';
 
 export function illuminationFields(device){
-  function uploadLight(texture,volume){
-    const {data,width,height,depth=1}=texture.image;
-    const size=[width,height,depth];
-    const image=device.createTexture({label:volume?'Town irradiance':'Village irradiance',
-      size,dimension:volume?'3d':'2d',format:volume?'r8unorm':'rg8unorm',
-      usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
-    device.queue.writeTexture({texture:image},data,{bytesPerRow:width*(volume?1:2),rowsPerImage:height},size);
-    return image.createView();
-  }
-  const streets=uploadLight(townIrradiance,true),villages=uploadLight(villageIrradiance,false);
-  return [streets,villages,device.createSampler({magFilter:'linear',minFilter:'linear'})];
+  const {data,width,height}=lightGrid().image;
+  const image=device.createTexture({label:'Local light lists',size:[width,height],format:'rgba32float',
+    usage:GPUTextureUsage.TEXTURE_BINDING|GPUTextureUsage.COPY_DST});
+  device.queue.writeTexture({texture:image},data,{bytesPerRow:width*16},[width,height]);
+  const buffer=gpuBuffer(device,movingWicks,GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST,'Moving lanterns');
+  return {bindings:[image.createView(),{buffer}],update:()=>device.queue.writeBuffer(buffer,0,movingWicks)};
 }
 
-// Coordinates are metres, Y up, reverse Z in [0,1]. Clip matrices include
-// the temporal sample offset. Motion is screen UV this frame minus last.
+// Coordinates are metres, Y up, reverse Z in [0,1]. Motion is screen UV
+// this frame minus last, measured on a fixed pixel grid.
 export const code=`
 struct View {
   vp:mat4x4f, prevVP:mat4x4f, invVP:mat4x4f, shadowVP:mat4x4f,
@@ -29,33 +24,54 @@ struct View {
 @group(0) @binding(2) var sunDepth:texture_depth_2d;
 @group(0) @binding(3) var shadowSampler:sampler_comparison;
 
-@group(0) @binding(4) var streets:texture_3d<f32>;
-@group(0) @binding(5) var villages:texture_2d<f32>;
-@group(0) @binding(6) var lampSampler:sampler;
-@group(0) @binding(7) var middleDepth:texture_depth_2d;
-@group(0) @binding(8) var horizonDepth:texture_depth_2d;
-// The volume stores the square root of the total irradiance. Estimate a
-// direction from nearby samples and apply it to the *diffuse* material,
-// so the dark sides of a lantern never turn into a second light source.
-fn lamplight(p:vec3f,n:vec3f,albedo:vec3f)->vec3f{
-  if(g.sun.w<.003){return vec3f(0.);}
-  let uv=(p+vec3f(180.,2.,155.))/vec3f(372.,112.5,288.);
-  var f=0.;
-  var wrap=.64+.24*n.y;
-  if(all(abs(uv-.5)<vec3f(.5))){
-    f=textureSampleLevel(streets,lampSampler,uv,0.).r;
-    if(f>.01){
-      let stepN=n*vec3f(.75)/vec3f(372.,112.5,288.);
-      let nearN=textureSampleLevel(streets,lampSampler,uv+stepN,0.).r;
-      let farN=textureSampleLevel(streets,lampSampler,uv-stepN,0.).r;
-      wrap=clamp(.53+2.7*(nearN-farN)+.095*n.y,.13,1.);
+@group(0) @binding(4) var localGrid:texture_2d<f32>;
+@group(0) @binding(5) var<uniform> movingWicks:array<vec4f,${movingWicks.length/4}>;
+@group(0) @binding(6) var middleDepth:texture_depth_2d;
+@group(0) @binding(7) var horizonDepth:texture_depth_2d;
+
+// Evaluate each source against the final per-pixel normal. Compress the
+// incoming energy before shading, so bright pools keep their relief.
+fn lamplight(p:vec3f,n:vec3f,albedo:vec3f,rough:f32)->vec3f{
+  if(g.sun.w<.003||any(abs(p.xz)>=vec2f(1280.))){return vec3f(0.);}
+  let side=i32(textureDimensions(localGrid).x);
+  let cell=vec2i((p.xz/2560.+.5)*f32(side));
+  let span=vec2i(textureLoad(localGrid,cell,0).xy);
+  if(span.y==0){return vec3f(0.);}
+  let V=normalize(g.eye.xyz-p);
+  let nv=max(.04,dot(n,V));
+  let r=clamp(rough,.43,1.);
+  let a2=r*r*r*r;
+  let k=.125*(1.+r)*(1.+r);
+  var flux=0.;
+  var diffuse=0.;
+  var spec=0.;
+  for(var i=0;i<span.y;i++){
+    let address=span.x+i*2;
+    let texel=vec2i(address%side,address/side);
+    let source=textureLoad(localGrid,texel,0);
+    var L=source.xyz-p;
+    let info=textureLoad(localGrid,texel+vec2i(1,0),0);
+    if(info.y>=0.){L=movingWicks[u32(info.y)].xyz-p;}
+    let d2=dot(L,L);
+    let t=d2*source.w;
+    if(t>=1.){continue;}
+    L*=inverseSqrt(max(.001,d2));
+    let gain=info.x*(1.-t)*(1.-t)/(1.+10.*t);
+    let nl=clamp(dot(n,L),0.,1.);
+    flux+=gain;
+    diffuse+=gain*(.095+1.24*nl);
+    if(nl>0.&&r<.99){
+      let h=normalize(V+L);
+      let nh=clamp(dot(n,h),0.,1.);
+      let d=1.+(a2-1.)*nh*nh;
+      let visibility=.25/(mix(nv,1.,k)*mix(nl,1.,k));
+      let fresnel=.037+.963*pow(1.-clamp(dot(V,h),0.,1.),5.);
+      spec+=gain*nl*min(.24,fresnel*visibility*a2/(d*d));
     }
-  }else{
-    let rural=textureSampleLevel(villages,lampSampler,p.xz/2560.+.5,0.).rg;
-    f=rural.r*(1.-smoothstep(2.5,8.,abs(p.y-rural.g*127.5)));
   }
-  let energy=3.4*f*f*wrap*g.sun.w;
-  return vec3f(1.,.405,.115)*albedo*(energy/(1.+.38*energy));
+  let strength=3.5*g.sun.w/(1.+1.38*flux*g.sun.w);
+  let glint=min(vec3f(spec),(.008+.68*albedo)*flux);
+  return vec3f(1.,.405,.115)*strength*(albedo*diffuse+glint);
 }
 fn velocity(now:vec4f,old:vec4f)->vec2f{
   return (now.xy/max(now.w,.0001)-old.xy/max(old.w,.0001))*vec2f(.5,-.5);
@@ -131,11 +147,10 @@ export function globalLayout(device){
     {binding:1,visibility,texture:{sampleType:'unfilterable-float'}},
     {binding:2,visibility,texture:{sampleType:'depth'}},
     {binding:3,visibility,sampler:{type:'comparison'}},
-    {binding:4,visibility:GPUShaderStage.FRAGMENT,texture:{viewDimension:'3d'}},
-    {binding:5,visibility:GPUShaderStage.FRAGMENT,texture:{}},
-    {binding:6,visibility:GPUShaderStage.FRAGMENT,sampler:{}},
-    {binding:7,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:'depth'}},
-    {binding:8,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:'depth'}}
+    {binding:4,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:'unfilterable-float'}},
+    {binding:5,visibility:GPUShaderStage.FRAGMENT,buffer:{type:'uniform'}},
+    {binding:6,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:'depth'}},
+    {binding:7,visibility:GPUShaderStage.FRAGMENT,texture:{sampleType:'depth'}}
   ]});
 }
 export const colourTargets=[{format:'rgba16float'},{format:'rg16float'}];

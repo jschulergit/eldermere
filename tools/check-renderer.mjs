@@ -60,6 +60,19 @@ try{
   }
   await page.click('#close');
   await page.setViewportSize({width:1013,height:577});
+  await page.evaluate(()=>{location.hash='saltlights';});
+  await page.waitForFunction(()=>document.getElementById('place').textContent==='Salt Lights');
+  await page.keyboard.press('n');
+  const cruise=await page.inputValue('#speed');
+  await page.mouse.move(485,285);
+  await page.mouse.down({button:'right'});
+  try{
+    await page.waitForFunction(()=>document.getElementById('place').textContent==='Free flight',null,{timeout:5000});
+    await page.mouse.move(530,260);
+    await page.waitForTimeout(300);
+  }finally{await page.mouse.up({button:'right'});}
+  assert.equal(await page.inputValue('#speed'),cruise);
+  await page.keyboard.press('n');
   await page.evaluate(()=>{location.hash='sailboat';});
   await page.waitForFunction(()=>document.getElementById('place').textContent==='Harbour Lights');
   for(const key of ['n','7','9','6','n','Escape','p']){

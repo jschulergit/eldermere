@@ -69,6 +69,28 @@ fn coated(p:vec3f,opacity:f32)->vec4f{
 }
 @fragment fn layer(v:Film)->@location(0) vec4f{return v.color;}
 
+// The centre of a halo can be hidden while its soft edges protrude past
+// the bank. Check both legs of the reflected path against the survey.
+// The plane crossing gets its own sample even on long, shallow paths.
+@group(1) @binding(1) var bankHeight:texture_2d<f32>;
+@group(1) @binding(6) var bankSampler:sampler;
+fn reflectedLamp(light:vec3f)->f32{
+  let level=g.moon.w;
+  let ray=light-g.eye.xyz;
+  if(light.y<=level||g.eye.y>=level){return 0.;}
+  let crossing=(level-g.eye.y)/ray.y;
+  let steps=clamp(ceil(length(ray.xz)*.5),2.,96.);
+  var clearance=1.;
+  for(var i=0.;i<steps;i+=1.){
+    let p=g.eye.xyz+ray*select(i/steps,crossing,i==0.);
+    let h=textureSampleLevel(bankHeight,bankSampler,(p.xz*.8+1024.5)/2049.,0.).rg;
+    let ground=dot(h,vec2f(510.,255./128.))-64.;
+    clearance=min(clearance,level+abs(p.y-level)-ground);
+    if(clearance<-.08){return 0.;}
+  }
+  return smoothstep(-.08,.16,clearance);
+}
+
 // A WebGPU point has a fixed one-pixel diameter. Generate each soft point
 // as two clip-space triangles and retain its centre depth for occlusion.
 @vertex fn mote(@builtin(vertex_index) i:u32,@location(0) point:vec4f,@location(1) extra:vec4f)->Film{
@@ -83,7 +105,10 @@ fn coated(p:vec3f,opacity:f32)->vec4f{
     p+=vec3f((.21+.24*extra.y)*age,.24*sqrt(age)+.135*u*extra.y,.21*extra.y*age);
   }
   let d=max(.01,distance(g.eye.xyz,p));
-  if(kind==3u){p=mix(p,g.eye.xyz,min(.24,.29/d));}
+  if(kind==3u){
+    let pull=select(mix(.29,.48,smoothstep(23.,85.,d)),.03,extra.z>0.);
+    p=mix(p,g.eye.xyz,min(.24,pull/d));
+  }
   if(kind==4u){p=mix(p,g.eye.xyz,min(.14,.036/d));}
   let clip=g.vp*vec4f(p,1.);
   let z=max(.1,clip.w);
@@ -93,6 +118,7 @@ fn coated(p:vec3f,opacity:f32)->vec4f{
   let fog=exp(-d*d*g.fog.w*g.fog.w);
   var rgba=vec4f(0.);
   var width=0.;
+  var profile=phase;
   switch kind {
     case 0u:{
       let u=clamp(age/1.75,0.,1.);
@@ -109,12 +135,30 @@ fn coated(p:vec3f,opacity:f32)->vec4f{
       let amber=mix(vec3f(1.,.38,.032),vec3f(1.,.79,.16),extra.y);
       rgba=vec4f(amber*extra.x,0.);
     }
-    case 3u,4u:{
+    case 3u:{
+      // Preserve the close halo. At range give the flame a stable angular
+      // size and keep lit panes visible through the town's skyline LOD.
+      let pane=extra.z>0.;
+      let farGlow=select(smoothstep(28.,105.,d),smoothstep(80.,188.,d),pane);
+      let diameter=select(38.*clamp(.9+.026*(extra.x-5.),.82,1.13),16.,pane)
+        *clamp(g.size.y/1080.,.74,2.6)*mix(1.,.79,smoothstep(400.,1250.,d));
+      width=max(clamp(g.size.y*.5*extra.x/z,4.,420.*resolution),diameter);
+      profile=width/diameter;
+      let mirror=g.size.z<0.;
+      let closeGain=select((1.-farGlow)*mix(.15,.66,smoothstep(3.,32.,d))*smoothstep(.06,.63,d)*fog,0.,pane||mirror);
+      let power=select(1.,.46*extra.z*mix(1.,.3,smoothstep(320.,960.,d)),pane);
+      let reach=exp(-.19*d*d*g.fog.w*g.fog.w)*(1.-smoothstep(1050.,2100.,d));
+      var visibility=select(1.,0.,mirror);
+      if(mirror&&farGlow*reach>0.&&clip.w>0.&&all(abs(clip.xy)<clip.w*(1.+width/g.size.xy))){
+        visibility=.55*reflectedLamp(point.xyz);
+      }
+      rgba=vec4f(closeGain,farGlow*power*reach*visibility,0.,0.)*extra.y*flicker;
+    }
+    case 4u:{
       let size=g.size.y*.5*extra.x/z;
       width=clamp(size,4.,420.*resolution);
       let fade=smoothstep(.4,3.3,size)*smoothstep(.06,.63,d)*fog;
-      let halo=select(1.,mix(.15,.66,smoothstep(3.,32.,d)),kind==3u);
-      let color=vec3f(1.,.355,.079)*extra.y*flicker*fade*halo;
+      let color=vec3f(1.,.355,.079)*extra.y*flicker*fade;
       rgba=vec4f(color,0.);
     }
     default:{
@@ -126,7 +170,7 @@ fn coated(p:vec3f,opacity:f32)->vec4f{
   let q=clip.xy+uv*2.*width/g.size.xy*clip.w;
   var out=vec4f(q,clip.zw);
   if(clip.w<=0.||width<.34||dot(rgba.rgb,rgba.rgb)<.0000001){out=vec4f(3.,3.,0.,1.);}
-  return Film(out,uv,rgba,vec2f(point.w,phase));
+  return Film(out,uv,rgba,vec2f(point.w,profile));
 }
 @fragment fn illuminate(v:Film)->@location(0) vec4f{
   let kind=u32(round(v.detail.x));
@@ -141,7 +185,14 @@ fn coated(p:vec3f,opacity:f32)->vec4f{
     }
     case 1u:{amount=1.-smoothstep(.12,1.,radius);}
     case 2u:{amount=2.6*exp(-73.75*r2)+.17*exp(-6.*r2);}
-    case 3u:{amount=max(0.,exp(-5.9*radius)-.003)+.55*exp(-112.*r2);}
+    case 3u:{
+      let soft=max(0.,exp(-5.9*radius)-.003)+.55*exp(-112.*r2);
+      let rr=r2*v.detail.y*v.detail.y;
+      let flame=vec3f(5.6,2.32,.7)*exp(-116.*rr)
+        +vec3f(.65,.19,.035)*exp(-20.*rr)
+        +vec3f(.088,.023,.006)*max(0.,exp(-4.7*rr)-.0091);
+      return vec4f(vec3f(1.,.355,.079)*v.color.x*soft+flame*v.color.y,0.);
+    }
     case 4u:{amount=max(0.,exp(-4.3*radius)-.014)+.62*exp(-63.*r2);}
     default:{
       let phase=g.eye.w*.37+v.detail.y*.047;
@@ -163,7 +214,7 @@ function visible(object){
   for(let o=object;o;o=o.parent)if(!o.visible)return false;
   return true;
 }
-function billboard(device,allocate,object,kind,pipe){
+function billboard(device,allocate,object,kind,pipe,terrain){
   const geo=object.geometry,{position,born,seedLight,glow,radius,diameter,color}=geo.attributes;
   const attribute=born||seedLight||glow||radius||diameter;
   const props=object.material;
@@ -191,13 +242,14 @@ function billboard(device,allocate,object,kind,pipe){
       }else{
         records[j+4]=(attribute?.getX(i)??1)*props.size;
         records[j+5]=opacity*(color?.getW(i)??1);
+        if(kind===3)records[j+6]=geo.attributes.windowGlow?.getX(i)??0;
       }
     }
     device.queue.writeBuffer(buffer,0,records,0,count*8);
   }
   function draw(pass){
     if(!count)return;
-    pass.setPipeline(pipe);pass.setVertexBuffer(0,buffer);
+    pass.setPipeline(pipe);pass.setBindGroup(1,terrain);pass.setVertexBuffer(0,buffer);
     pass.draw(6,count);
   }
   return {update,draw};
@@ -241,16 +293,18 @@ function surface(device,allocate,object,attrs,pipe,instanced=false){
   return {update,draw};
 }
 
-export async function gpuEffects({device,globals,scene,code}){
+export async function gpuEffects({device,globals,scene,code,land}){
+  const terrain=land.gpuTerrainFields;
   const module=device.createShaderModule({label:'Tracks, navigation and atmospheric particles',code:code+overlays});
   const layout=device.createPipelineLayout({bindGroupLayouts:[globals]});
+  const moteLayout=device.createPipelineLayout({bindGroupLayouts:[globals,terrain.layout]});
   const blend={operation:'add',srcFactor:'one',dstFactor:'one-minus-src-alpha'};
   const targets=[{format:'rgba16float',blend:{color:blend,alpha:blend}},{format:'rg16float',writeMask:0}];
   function stream(n,shaderLocation=0,stepMode='vertex'){
     return {arrayStride:n*4,stepMode,attributes:[{format:'float32x'+n,shaderLocation,offset:0}]};
   }
   function stage(vertex,fragment,buffers,topology='triangle-list'){
-    return device.createRenderPipelineAsync({label:vertex,layout,vertex:{module,entryPoint:vertex,buffers},
+    return device.createRenderPipelineAsync({label:vertex,layout:vertex==='mote'?moteLayout:layout,vertex:{module,entryPoint:vertex,buffers},
       fragment:{module,entryPoint:fragment,targets},primitive:{topology,cullMode:'none'},
       depthStencil:{...depthState,depthWriteEnabled:false}});
   }
@@ -268,14 +322,16 @@ export async function gpuEffects({device,globals,scene,code}){
     const buffer=device.createBuffer({label,size:Math.max(4,(size+3)&~3),usage:usage|GPUBufferUsage.COPY_DST});
     buffers.push(buffer);return buffer;
   };
-  const ground=[],air=[],navigation=[],hidden=[];
+  const ground=[],air=[],lanterns=[],navigation=[],hidden=[];
   const omit=material=>{
     hidden.push([material,material.visible]);
     material.visible=false;
   };
   scene.traverse(o=>{
     if(o.isPoints&&motes.has(o.name)){
-      air.push(billboard(device,allocate,o,motes.get(o.name),points));
+      const kind=motes.get(o.name),batch=billboard(device,allocate,o,kind,points,terrain.group);
+      air.push(batch);
+      if(kind===3)lanterns.push(batch);
     }else if(o.isMesh&&/ · (shade|sill)$/.test(o.name)&&o.geometry.attributes.uv){
       omit(o.material);
       ground.push(surface(device,allocate,o,['position','uv'],o.name.endsWith('sill')?sill:contact));
@@ -299,6 +355,7 @@ export async function gpuEffects({device,globals,scene,code}){
   return {
     update(){for(const fx of batches)fx.update();},
     draw(pass){for(const fx of batches)fx.draw(pass);},
+    reflect(pass){for(const fx of lanterns)fx.draw(pass);},
     dispose(){
       for(const buffer of buffers)buffer.destroy();
       for(const [material,visible] of hidden)material.visible=visible;

@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {afterDark,lamps} from './lamps.js';
+import {afterDark,lamps,lightField,movingLamp} from './lamps.js';
 
 // The hulls, curved planks, spars, rigging and canvas are in local boat space.
 // +X is the bow and the origin is on the waterline amidships.
@@ -11,23 +11,15 @@ export function createHarbour(scene,heightAt,timber){
   const rand=()=>((seed=Math.imul(1664525,seed)+1013904223>>>0)/4294967296);
   const oak=timber.clone();
   const dock=lamps(scene);
-  // Work in boat space so the spill follows the heel of the hull and
-  // never gets written into the stationary street lighting volume.
-  const stern=[-7.33,2.205,0];
-  const wickPosition='vec3('+stern.join(',')+')';
-  const sternGlow=`
-    float d2=dot(toWick,toWick);
-    float falloff=pow(max(0.,1.-d2/36.),2.)/(1.+.68*d2);
-    totalEmissiveRadiance+=diffuseColor.rgb*harbourNight*vec3(1.38,.48,.105)*falloff;`;
+  const stern=[-7.33,2.205,0],wickWorld=new V();
   oak.onBeforeCompile=(s,r)=>{
     timber.onBeforeCompile.call(timber,s,r);
     s.uniforms.harbourNight=afterDark;
-    s.vertexShader='attribute float lanternGlass;varying float lanternMask;varying vec3 toWick;\n'+s.vertexShader
-      .replace('#include <begin_vertex>','#include <begin_vertex>\nlanternMask=lanternGlass;toWick=position-'+wickPosition+';');
-    s.fragmentShader='uniform float harbourNight;varying float lanternMask;varying vec3 toWick;\n'+s.fragmentShader.replace('#include <emissivemap_fragment>',`
-      ${sternGlow}
-      totalEmissiveRadiance+=vec3(2.44,.92,.155)*harbourNight*lanternMask;
-    `);
+    s.vertexShader='attribute float lanternGlass;varying float lanternMask;\n'+s.vertexShader
+      .replace('#include <begin_vertex>','#include <begin_vertex>\nlanternMask=lanternGlass;');
+    s.fragmentShader='uniform float harbourNight;varying float lanternMask;\n'+s.fragmentShader
+      .replace('#include <emissivemap_fragment>',
+        'totalEmissiveRadiance+=vec3(2.44,.92,.155)*harbourNight*lanternMask;');
   };
   oak.color.setScalar(1.72);oak.side=T.DoubleSide;
   oak.normalScale.set(1.12,1.12);
@@ -45,14 +37,7 @@ export function createHarbour(scene,heightAt,timber){
   clothNormal.minFilter=T.LinearMipmapLinearFilter;clothNormal.magFilter=T.LinearFilter;
   clothNormal.repeat.set(5,5);clothNormal.anisotropy=4;clothNormal.needsUpdate=true;
   const canvas=new T.MeshStandardMaterial({vertexColors:true,roughness:.94,side:T.DoubleSide,emissive:0x846344,emissiveIntensity:.48,normalMap:clothNormal});
-  canvas.onBeforeCompile=s=>{
-    s.uniforms.harbourNight=afterDark;
-    s.vertexShader='varying vec3 toWick;\n'+s.vertexShader.replace('#include <begin_vertex>',
-      '#include <begin_vertex>\ntoWick=position-'+wickPosition+';');
-    s.fragmentShader='uniform float harbourNight;varying vec3 toWick;\n'+s.fragmentShader.replace('#include <emissivemap_fragment>',`
-      ${sternGlow}
-    `);
-  };
+  lightField(canvas);
   const foam=new T.MeshBasicMaterial({
     color:0xb8e0d6,transparent:true,depthWrite:false,opacity:.26,
     side:T.DoubleSide,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2
@@ -257,11 +242,14 @@ export function createHarbour(scene,heightAt,timber){
     const group=new T.Group();group.name=sail?'Lateen boat':'Fishing dory';
     group.scale.setScalar(scale);scene.add(group);
     clinker(sail,trim);
-    let glow;
+    let glow,wick;
     if(sail){
       rig(group,trim);
       const local=lamps(group);
       local.halo(stern,5.8*scale);
+      // The list includes every cell the stern can reach as the boat
+      // drifts and heels. The per-frame transform follows the glass.
+      wick=movingLamp([x,0,z],1.12,4.8*scale,8*scale+2.5);
       glow=local.finish();
     }
     else mesh(group,oak,'Clinker dory and sculls');
@@ -274,7 +262,7 @@ export function createHarbour(scene,heightAt,timber){
     }
     const ripple=mesh(scene,foam,'Ripple');
     ripple.scale.setScalar(scale);
-    copies.push({group,ripple,x,z,yaw,sail,phase,glow});
+    copies.push({group,ripple,x,z,yaw,sail,phase,glow,wick});
   }
   boat(23,119,1.16,-2.56,wine,true,0);
   boat(-91,-380,1.18,-2.29,blue,true,2.34);
@@ -350,12 +338,13 @@ export function createHarbour(scene,heightAt,timber){
     dockUpdate(timeSeconds,night);
     canvas.emissiveIntensity=T.MathUtils.lerp(.48,.035,night);
     foam.opacity=T.MathUtils.lerp(.26,.058,night);
-    for(const {group,ripple,x,z,yaw,sail,phase,glow} of copies){
+    for(const {group,ripple,x,z,yaw,sail,phase,glow,wick} of copies){
       glow?.(timeSeconds,night);
       const t=timeSeconds+phase;
       const drift=sail?1.68:.069;
       group.position.set(x+drift*cos(.194*t),.053*sin(t*1.72),z+drift*sin(.157*t));
       group.rotation.set(.043*sin(1.34*t)+.018*cos(t),yaw+.058*sin(.42*t),.015*sin(1.11*t),'YXZ');
+      if(wick)wick(wickWorld.fromArray(stern).multiply(group.scale).applyQuaternion(group.quaternion).add(group.position));
       ripple.position.set(group.position.x,0,group.position.z);
       ripple.rotation.y=group.rotation.y;
     }

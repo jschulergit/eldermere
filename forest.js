@@ -2,6 +2,7 @@
 // regular model range, followed by simpler branches and four baked views.
 // World convention: metres, Y up. All tree anchors are terrain coordinates.
 import * as THREE from 'three';
+import {lightField} from './lamps.js';
 import {loadTexture} from './textures.js';
 import {barkAndLeafNormals,barkLibrary} from './bark.js';
 import {windGLSL,lightGLSL,foliageUniforms} from './foliage.js';
@@ -193,7 +194,7 @@ const branchFade = `
       #endif
     }
   #endif
-  #ifdef ARBOR_HERO
+  #ifdef ARBOR_LIT
     vArborTangent = vec4(mat3(modelViewMatrix)*mat3(instanceMatrix)*arbTangent.xyz, arbTangent.w);
   #endif
   // Don't rasterize fully faded geometry retained in the CPU safety margin.
@@ -375,8 +376,7 @@ function treeMaterials(tex,uniforms,level) {
   lit.userData.arbor=uniforms;
   const depth=new THREE.MeshDepthMaterial({ ...common,depthPacking:THREE.RGBADepthPacking });
   for (const material of [lit,depth]) {
-    const hero=(level===0||close) && material===lit;
-    material.customProgramCacheKey = () => 'arbor-v5-'+level;
+    material.customProgramCacheKey = () => 'arbor-v6-'+level;
     material.onBeforeCompile = shader => {
       Object.assign(shader.uniforms,uniforms,foliageUniforms);
       let vertex=windGLSL+beginFade;
@@ -390,16 +390,15 @@ function treeMaterials(tex,uniforms,level) {
           (close?'#define ARBOR_CLOSE\n':'')+(material===lit?'#define ARBOR_LIT\nvarying vec3 vArborRest;\n':'');
         vertex+=shared+'attribute float flex; attribute vec2 arbBand; uniform vec4 barkSize;\n';
         fragment+=shared+'uniform float arbNight,elderCinema;\n';
-        if(close&&hero){
+        if(close&&material===lit){
           vertex+='attribute vec4 arbJoin; varying vec3 vJoin;\n';
           fragment+='varying vec3 vJoin;\n';
         }
         if(level===0) vertex+='#define ARBOR_NEAR\n';
-        if(hero) {
-          vertex+='#define ARBOR_HERO\nattribute vec4 arbTangent; varying vec4 vArborTangent;\n';
+        if(material===lit) {
+          vertex+='attribute vec4 arbTangent; varying vec4 vArborTangent;\n';
+          if(level===1)fragment+='#define ARBOR_SIMPLIFIED\n';
           fragment+='varying vec4 vArborTangent; uniform sampler2D arbRelief,arbPores;\n'+barkLibrary;
-        }else if(material===lit){
-          fragment+='uniform sampler2D barkColour; uniform vec3 barkTint;\n';
         }
       }
       shader.vertexShader=vertex+shader.vertexShader.replace(
@@ -408,13 +407,12 @@ function treeMaterials(tex,uniforms,level) {
         .replace('#include <map_fragment>',distant?canopyColour:leafDetail)
         .replace('#include <alphatest_fragment>',fadeTest);
       if(material===depth)return;
-      const shading=distant?canopyNormal:hero?barkAndLeafNormals:
-        `vec3 normal=normalize(vNormal); vec3 nonPerturbedNormal=normal;
-          if(vArborFlutter.x<0.)diffuseColor.rgb*=texture2D(barkColour,arbUv).rgb*barkTint*.87;`;
+      const shading=distant?canopyNormal:barkAndLeafNormals;
       shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',transmission)
         .replace('#include <normal_fragment_begin>',shading);
     };
   }
+  lightField(lit);
   return {lit,depth};
 }
 
@@ -570,12 +568,13 @@ export function createForest(scene, trees) {
     if(!r.ok)throw Error('Unable to load '+name);
     return readTrees(await r.arrayBuffer());
   };
-  async function scan(name,width,height,mid,depth,tint){
+  async function scan(name,width,height,mid,depth,tint,gain){
     const [albedo,normal,surface]=await Promise.all(['-colour.webp','-normal.jpg','-surface.jpg']
-      .map((suffix,i)=>loadTexture('arbor/'+name+suffix,{flipY:true,srgb:i===0})));
+      .map((suffix,i)=>loadTexture('arbor/'+name+suffix,{flipY:true,srgb:i===0,anisotropy:8})));
     return {
       barkColour:{value:albedo},barkNormal:{value:normal},barkSurface:{value:surface},
-      barkSize:{value:new THREE.Vector4(width,height,mid,depth)},barkTint:{value:new THREE.Vector3(...tint)}
+      barkSize:{value:new THREE.Vector4(width,height,mid,depth)},barkTint:{value:new THREE.Vector3(...tint)},
+      barkGain:{value:gain}
     };
   }
   const ready = Promise.all([
@@ -584,9 +583,9 @@ export function createForest(scene, trees) {
     atlas('canopy',true,4),atlas('far',true),atlas('normals'),
     atlas('branch-normal',false,2),atlas('branch-detail',false,2),
     atlas('sprigs',true,4),atlas('sprigs-normal',false,4),
-    Promise.all([scan('pine',1.31,1.42,.65,.065,[1.31,1.29,1.22]),
-      scan('oak',.98,1.98,.51,.055,[1.46,1.43,1.49]),
-      scan('cherry',1.05,1.13,.47,.043,[1.17,1.19,1.24])])
+    Promise.all([scan('pine',1.31,1.42,.65,.065,[1.31,1.29,1.22],1.50),
+      scan('oak',.98,1.98,.51,.055,[1.46,1.43,1.49],1.35),
+      scan('cherry',1.05,1.13,.47,.043,[1.17,1.19,1.24],1.70)])
   ]).then(([models,wood,twigs,collars,foliage,far,normals,relief,pores,leaf,veins,scans]) => {
     uniforms.arbRelief.value=relief;
     uniforms.arbPores.value=pores;
@@ -642,6 +641,9 @@ export function createForest(scene, trees) {
         g.setAttribute('arbTangent',g.getAttribute('tangent'));
         g.deleteAttribute('tangent');
       }
+      // The reduced mesh selects a subset of the regular vertices. Sharing
+      // their frame keeps furrows aligned while the branch meshes crossfade.
+      shapes[1].setAttribute('arbTangent',shapes[0].getAttribute('arbTangent'));
       return {name:'Woodland • '+k,shapes,materials:detail[k<6?0:k<12?1:2]};
     });
     refresh=treeInstances(scene,species,plants);

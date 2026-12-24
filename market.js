@@ -217,6 +217,7 @@ export function market(kit,town){
   }
 
   function lamp(x,z){
+    kit.light(x,1.875,z,1.5,4.6,2.3);
     round('solid',iron,x,2.17,z,.024,.024,.24,6);
     round('solid',iron,x,2.031,z,.186,.043,.169,6);
     round('glow',0xffc165,x,1.716,z,.107,.135,.319,6);

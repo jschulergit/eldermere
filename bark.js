@@ -4,6 +4,7 @@ export const barkLibrary=`
 uniform sampler2D barkColour,barkNormal,barkSurface;
 uniform vec4 barkSize;
 uniform vec3 barkTint;
+uniform float barkGain;
 #ifdef ARBOR_CLOSE
   vec2 barkRelief(vec2 uv, vec3 eyeTS, float radius, float meters,vec2 gx,vec2 gy) {
     float amp=smoothstep(.015,.125,radius)*(1.-smoothstep(1.9,5.4,meters))*smoothstep(.07,.55,eyeTS.z);
@@ -86,19 +87,28 @@ export const barkAndLeafNormals=`
     #endif
     // The extra fine scale follows the twist in the wood. Its integer
     // horizontal period keeps both samples continuous over the UV seam.
-    float broad=1.-smoothstep(25.,74.,meters);
-    float micro=1.-smoothstep(1.25,8.,meters);
-    vec2 grain=coord*vec2(5.,4.)+vec2(.37,.14);
-    vec3 pores=textureGrad(barkNormal,grain,gx*vec2(5.,4.),gy*vec2(5.,4.)).xyz*2.-1.;
-    vec2 slope=relief.xy*1.08+pores.xy*micro*.26;
-    float ambient=mix(.55,1.,surface.g)*clamp(1.+(surface.r-barkSize.z)*.52,.77,1.14);
+    float footprint=max(length(gx),length(gy));
+    float broad=1.-smoothstep(.065,.30,footprint);
+    float micro=(1.-smoothstep(1.8,10.,meters))*(1.-smoothstep(.004,.025,footprint));
+    vec3 pores=vec3(0.,0.,.82);
+    if(micro>.001){
+      vec2 grain=coord*vec2(5.,4.)+vec2(.37,.14);
+      pores=textureGrad(barkNormal,grain,gx*vec2(5.,4.),gy*vec2(5.,4.)).xyz*2.-1.;
+    }
+    vec2 slope=relief.xy*barkGain+pores.xy*micro*.31;
+    // Height and occlusion are already aligned with the grain. They keep
+    // the cracks legible under the canopy when direct sunlight is blocked.
+    float ridge=surface.r-barkSize.z;
+    float ambient=mix(.35,1.,surface.g)*clamp(1.+ridge*.94,.68,1.17);
     diffuseColor.rgb*=albedo*barkTint*ambient;
     diffuseColor.rgb*=1.+micro*(pores.z-.82)*.23;
     normal=normalize(normal*max(.49,relief.z)+broad*(slope.x*tangent+slope.y*bitangent));
     #ifdef ARBOR_CLOSE
-      roughnessFactor=clamp(.9*surface.b+.08,.48,.95);
+      roughnessFactor=clamp(.83*surface.b+.085-.36*ridge,.48,.95);
     #endif
-  }else{
+  }
+  #ifndef ARBOR_SIMPLIFIED
+  else{
     vec3 relief=textureGrad(arbRelief,arbUv,gx,gy).xyz*2.-1.;
     float broad=1.-smoothstep(32.,88.,meters);
     #ifdef ARBOR_CLOSE
@@ -114,4 +124,5 @@ export const barkAndLeafNormals=`
       diffuseColor.rgb*=1.+pores.b*micro*.19;
     #endif
   }
+  #endif
 `;

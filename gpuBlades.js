@@ -119,7 +119,7 @@ fn meadowDew(q:vec3f,weight:f32,spec:f32)->f32{
   let peak=max(col.r,max(col.g,col.b));
   col/=1.+blade*smoothstep(1.3,7.,d)*(.14+.29*ear)*max(peak-.58,0.);
   let dew=meadowDew(i.rest,i.masks.z*(1.-smoothstep(10.,24.,d)),pow(spec,4.));
-  col+=mix(sun,vec3f(sun.x),.58)*dew+lamplight(p,n,pigment);
+  col+=mix(sun,vec3f(sun.x),.58)*dew+lamplight(p,n,pigment,1.);
   return PastureOutput(vec4f(haze(col,p),1.),velocity(i.now,i.prior));
 }
 

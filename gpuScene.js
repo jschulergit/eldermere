@@ -89,7 +89,9 @@ struct Bone { current:mat4x4f, old:mat4x4f }
 struct Finish{
   relief:vec4f, // normal strength XY, fine repeat and gain
   uv:vec4f,     // normal repeat XY and offset XY
-  surface:vec4f // AO strength, roughness, metalness, mapped surface
+  surface:vec4f, // AO strength, roughness, metalness, mapped surface
+  scan:vec4f, // bark scan extent in metres, median height and depth
+  grain:vec4f // bark gain, mortar depth in UV units, interior lighting
 }
 @group(2) @binding(8) var<uniform> finish:Finish;
 struct Vertex {
@@ -169,8 +171,15 @@ fn surface(v:Vertex,b:mat4x4f,prior:mat4x4f)->Surface{
     if(k==1u){
       sway=height*(.017*pow(max(0.,v.pos.y),2.)+.006*max(0.,v.pos.w));
       if(v.pos.w<0.){
-        uv=v.uv*vec2f(max(1.,round(v.pigment.g*height/1.7))/max(.0001,v.pigment.g),height*.41);
-        pigment=vec4f(vec3f(v.pigment.x),1.);
+        // Wrap each branch an integer number of times at its scanned
+        // scale. The narrowest twigs retain a tighter longitudinal grain.
+        let girth=max(.0001,v.pigment.g);
+        let width=length(a.world[0].xyz);
+        let turns=max(1.,round(girth*width/finish.scan.x));
+        let vertical=mix(.34,1.,smoothstep(.12,finish.scan.x,girth*width));
+        let shift=fract(vec2f(.417,.737)*mask.w);
+        uv=v.uv*vec2f(turns/girth,height/(finish.scan.y*vertical))+shift;
+        pigment=vec4f(vec3f(v.pigment.x*(.89+.22*shift.x)),v.pigment.b*width);
       }
     }
     let w=windAt(world,g.eye.w)*sway;
@@ -318,7 +327,70 @@ fn hartLight(s:Surface,dx:vec3f,dy:vec3f,uvx:vec2f,uvy:vec2f,grain:f32,dg:vec2f)
     color+=g.sky.rgb*vec3f(.055,.061,.092)*film*(.26+rim*rim*1.2)*sky;
     color+=key*vec3f(.135,.111,.075)*pow(rim,4.)*(.22+through);
   }
-  return color+lamplight(p,n,base);
+  return color+lamplight(p,n,base,rough);
+}
+// Interior fixtures are attached to their room materials. Their light
+// cannot leak through the outer wall onto roads or nearby houses.
+fn pool(v:vec3f,n:vec3f,falloff:f32)->f32{
+  let r2=dot(v,v);
+  let facing=max(0.,dot(n,v)*inverseSqrt(r2+.006));
+  return (.18+.97*facing)/(1.+falloff*r2);
+}
+fn interiorLight(p:vec3f,n:vec3f,room:f32)->vec3f{
+  var q=p-vec3f(-135.,51.,-108.);
+  var N=n;
+  if(room==1.){
+    let c=cos(.034);let s=sin(.034);
+    let toNave=mat2x2f(c,s,-s,c);
+    let local=p-vec3f(-154.,5.,25.);
+    q=vec3f(toNave*local.xz,local.y).xzy;
+    N=vec3f(toNave*n.xz,n.y).xzy;
+  }
+  N.x*=select(-1.,1.,q.x>=0.);
+  q.x=abs(q.x);
+  if(room==1.){
+    let inside=(1.-smoothstep(5.2,6.1,q.x))*(1.-smoothstep(9.85,10.56,abs(q.z)))*
+               (1.-smoothstep(10.,15.,q.y+q.x*.51));
+    let high=select(vec3f(0.,10.35,-3.75),vec3f(0.,7.13,2.35),q.z>-.7);
+    let taper=vec3f(4.41,3.83,4.16*floor(q.z/4.16)+2.08);
+    let warm=.82*pool(vec3f(1.9,2.6,-6.77)-q,N,.62)+.71*pool(high-q,N,.36)+
+             .79*pool(taper-q,N,1.64);
+    return vec3f(1.,.516,.147)*(warm*inside*(1.+.65*g.sun.w));
+  }
+  let walls=min(8.25-q.x,min(q.z+3.95,8.8-q.z));
+  let inside=smoothstep(-.14,.72,walls)*(1.-smoothstep(6.45,9.42,q.y));
+  let warm=vec3f(1.,.58,.26)*.91*pool(vec3f(0.,5.24,3.)-q,N,.091)+
+           vec3f(1.,.43,.14)*1.78*pool(vec3f(2.2,2.91,-2.3)-q,N,.66)+
+           vec3f(1.,.46,.18)*.71*pool(vec3f(4.15,1.83,3.6)-q,N,.91)+
+           vec3f(1.,.51,.24)*.57*pool(vec3f(5.46,3.6,1.02)-q,N,.47);
+  return warm*inside*(1.+.39*g.sun.w);
+}
+// A short height trace uses the same UVs as colour and normals. The
+// bark scan carries height in R. On paving, the R cavity mask traces
+// the worn lip of each block down to the recessed mortar.
+fn reliefUV(uv:vec2f,ray:vec3f,meters:f32,radius:f32,wood:bool,gx:vec2f,gy:vec2f)->vec2f{
+  let fade=select(1.-smoothstep(6.,21.,meters),
+    (1.-smoothstep(1.9,5.4,meters))*smoothstep(.015,.125,radius),wood);
+  let amount=fade*smoothstep(.08,.31,ray.z);
+  if(amount<.001){return uv;}
+  let scale=select(vec2f(finish.grain.y),finish.scan.w/finish.scan.xy,wood);
+  let travel=scale*ray.xy/max(select(.3,.49,wood),ray.z)*amount;
+  let top=select(1.,.82,wood);
+  let start=uv+travel*select(0.,top-finish.scan.z,wood);
+  let stepSize=select(1./14.,.055,wood);
+  var before=0.;
+  let steps=select(14,12,wood);
+  for(var i=0;i<=steps;i++){
+    let s=f32(i)*stepSize;
+    let h=textureSampleGrad(occlusionRoughness,repeatS,start-travel*s,gx,gy).r;
+    let gap=top-s-select(smoothstep(.755,.994,h),h,wood);
+    if(gap<=0.){
+      let t=s-stepSize*clamp(-gap/max(.0001,before-gap),0.,1.);
+      return start-travel*max(0.,t);
+    }
+    before=gap;
+  }
+  return start-.66*travel;
 }
 struct Output { @location(0) color:vec4f, @location(1) motion:vec2f }
 @fragment fn colourFS(s:Surface,@builtin(front_facing) front:bool)->Output{
@@ -379,13 +451,31 @@ struct Output { @location(0) color:vec4f, @location(1) motion:vec2f }
     n=normalize(n*max(1.e-9,abs(area))-select(.00011,.00072,hair||ear)*grad);
     if(s.params.x>4.5&&!front){n=-n;}
   }else{
-    let normalUV=sampleUV*finish.uv.xy+finish.uv.zw;
+    // Solve the UV frame once for relief, filtered grain and lighting.
+    let a=cross(dy,n);let b=cross(n,dx);
+    let u=a*uvx.x+b*uvy.x;let v=a*uvx.y+b*uvy.y;
+    let oriented=sign(dot(a,dx));
+    let tangent=oriented*u*inverseSqrt(max(1.e-28,dot(u,u)));
+    let bitangent=oriented*v*inverseSqrt(max(1.e-28,dot(v,v)));
+    let meters=length(g.eye.xyz-p);
+    let paving=finish.grain.y>0.;
+    var st=sampleUV;
+    if(wood||paving){
+      let ray=vec3f(dot(tangent,facing),dot(bitangent,facing),dot(n,facing));
+      st=reliefUV(st,ray,meters,s.pigment.w,wood,uvx,uvy);
+    }
+    let normalUV=st*finish.uv.xy+finish.uv.zw;
     let nx=uvx*finish.uv.xy;let ny=uvy*finish.uv.xy;
     var bump=textureSampleGrad(normalTex,repeatS,normalUV,nx,ny).xyz*2.-1.;
     if(mapped){
-      let arm=textureSampleGrad(occlusionRoughness,repeatS,s.uv,uvx,uvy).rg;
+      let arm=textureSampleGrad(occlusionRoughness,repeatS,st,uvx,uvy).rg;
       ao=mix(1.,arm.x,finish.surface.x);
       rough=clamp(rough*arm.y,.28,1.);
+      if(paving){
+        let joint=1.-smoothstep(.755,.994,arm.r);
+        base*=1.-.68*joint;
+        rough=mix(rough,.98,joint);
+      }
       let repeat=finish.relief.z;
       let footprint=(abs(nx)+abs(ny))*repeat;
       let gain=finish.relief.w*(1.-smoothstep(.006,.033,max(footprint.x,footprint.y)));
@@ -394,26 +484,49 @@ struct Output { @location(0) color:vec4f, @location(1) motion:vec2f }
         let fineUV=normalUV*repeat+vec2f(.42,.77);
         grain=textureSampleGrad(poreNormal,repeatS,fineUV,nx*repeat,ny*repeat).rg*2.-1.;
       }
-      bump=vec3f((bump.xy+gain*grain)*finish.relief.xy,bump.z);
+      var slopeXY=(bump.xy+gain*grain)*finish.relief.xy;
+      if(paving){
+        // Centre a 26 mm bevel on the scanned lip of each paver. It
+        // remains visible when the individual stone pores are subpixel.
+        let fade=1.-smoothstep(10.,33.,meters);
+        slopeXY*=mix(.50,1.,fade);
+        if(fade>.001){
+          let k=vec2f(.0038,0.);
+          let lip=vec2f(
+            textureSampleGrad(occlusionRoughness,repeatS,st-k.xy,uvx,uvy).r-
+            textureSampleGrad(occlusionRoughness,repeatS,st+k.xy,uvx,uvy).r,
+            textureSampleGrad(occlusionRoughness,repeatS,st-k.yx,uvx,uvy).r-
+            textureSampleGrad(occlusionRoughness,repeatS,st+k.yx,uvx,uvy).r);
+          slopeXY+=lip*(1.50*fade);
+        }
+        slopeXY*=inverseSqrt(1.+.19*dot(slopeXY,slopeXY));
+      }
+      bump=vec3f(slopeXY,bump.z);
     }
     if(wood){
-      base*=textureSampleGrad(barkColour,repeatS,s.uv,uvx,uvy).rgb*.85;
-      bump=textureSampleGrad(barkNormal,repeatS,s.uv,uvx,uvy).xyz*2.-1.;
-    }else{base*=tex.rgb;}
+      let bark=textureSampleGrad(occlusionRoughness,repeatS,st,uvx,uvy).rgb;
+      let close=1.-smoothstep(1.25,8.,meters);
+      let extent=1.-smoothstep(24.,90.,meters);
+      let pitch=vec2f(5.,4.);
+      base*=textureSampleGrad(barkColour,repeatS,st,uvx,uvy).rgb;
+      base*=clamp(1.+.74*(bark.r-finish.scan.z),.68,1.22);
+      bump=textureSampleGrad(barkNormal,repeatS,st,uvx,uvy).xyz*2.-1.;
+      var pores=vec2f(0.);
+      if(close>.001){
+        pores=textureSampleGrad(barkNormal,repeatS,st*pitch+vec2f(.37,.14),uvx*pitch,uvy*pitch).xy*2.-1.;
+      }
+      let tilt=bump.xy*mix(.64,finish.grain.x,extent)+pores*.28*close;
+      bump=vec3f(tilt,bump.z);
+      ao=mix(.34,1.,bark.g);
+      rough=clamp(bark.b,.54,.95);
+    }else if(paving){base*=textureSampleGrad(baseColour,repeatS,st,uvx,uvy).rgb;}
+    else{base*=tex.rgb;}
     if(s.kind==2u){
       let right=vec3f(n.z,0.,-n.x);
       n=normalize(right*bump.x+vec3f(0.,bump.y,0.)+n*bump.z);
     }else{
-      let a=cross(dy,n);let b=cross(n,dx);
-      let u=a*uvx.x+b*uvy.x;let v=a*uvx.y+b*uvy.y;
-      // Deltas become tiny at arm's length. Normalize each UV gradient
-      // separately, preserving its handedness on mirrored planks and when
-      // rendering into the reflected camera (screen Y changes sign).
-      let oriented=sign(dot(a,dx));
-      let tangent=u*inverseSqrt(max(1.e-28,dot(u,u)));
-      let bitangent=v*inverseSqrt(max(1.e-28,dot(v,v)));
-      let slope=oriented*(tangent*bump.x+bitangent*bump.y);
-      n=normalize(n*max(.25,bump.z)+slope*select(.92,1.,mapped));
+      let slope=tangent*bump.x+bitangent*bump.y;
+      n=normalize(n*max(.25,bump.z)+slope*select(.92,1.,mapped||wood));
     }
   }
   let day=1.-g.sun.w;
@@ -422,7 +535,15 @@ struct Output { @location(0) color:vec4f, @location(1) motion:vec2f }
   let key=g.key.rgb*shade;
   let ambient=mix(g.ground.rgb,g.sky.rgb,clamp(n.y*.5+.5,0.,1.));
   var rgb=base*(ambient*ao+key*max(0.,incidence)*mix(1.,ao,.28))*.31831;
-  if(mapped){
+  if(wood){
+    // In deep canopy shade the upward-facing ridges can still see more
+    // of the sky than the bottoms of furrows.
+    rgb*=clamp(1.+.42*(n.y-geometric.y),.64,1.42);
+  }
+  if(finish.grain.y>0.){
+    rgb*=clamp(1.+.34*dot(n-geometric,vec3f(.66,.55,-.51)),.64,1.25);
+  }
+  if(mapped||wood){
     // Broad sky sheen on weathered timber and a rough, broken highlight
     // along the faces of masonry. Use the packed G channel per texel.
     let ndl=max(0.,incidence);
@@ -459,7 +580,10 @@ struct Output { @location(0) color:vec4f, @location(1) motion:vec2f }
     let reflected=reflect(-facing,n);
     rgb+=key*(vec3f(.024,.044,.057)*smoothstep(.2,.88,reflected.y)+.71*pow(max(0.,dot(reflected,g.sun.xyz)),68.));
   }
-  rgb+=lamplight(p,n,base);
+  rgb+=lamplight(p,n,base,rough)*ao;
+  if(finish.grain.z>0.){
+    rgb+=base*interiorLight(p,n,finish.grain.z)*ao;
+  }
   if(s.kind==5u){rgb=base;}
   if(s.kind==12u||s.kind==13u){
     let brass=s.kind==12u;
@@ -487,16 +611,11 @@ struct Output { @location(0) color:vec4f, @location(1) motion:vec2f }
   }
   if(s.kind==7u){rgb+=s.params.x*g.sun.w*vec3f(3.,1.22,.43);}
   if(s.kind==15u){
-    // Positions on the boat are local, so its light stays at the stern.
-    // Dock geometry shares the glass mask, with light from the town field.
-    let delta=s.params.yzw-vec3f(-7.33,2.205,0.);
-    let d2=dot(delta,delta);
-    let cut=max(0.,1.-d2/36.);
-    let falloff=cut*cut/(1.+.68*d2);
-    let spill=base*vec3f(1.38,.48,.105)*falloff;
-    let wick=1.-smoothstep(.015,.25,abs(delta.y));
+    // The moving point source is already included in lamplight.
+    // Only the glass emits its own light.
+    let wick=1.-smoothstep(.015,.25,abs(s.params.z-2.205));
     let glass=vec3f(2.16,.78,.12)+vec3f(.73,.46,.135)*wick;
-    rgb+=g.sun.w*(spill+s.params.x*glass);
+    rgb+=g.sun.w*s.params.x*glass;
   }
   if(s.kind==8u){rgb=base*1.4;}
   var out:Output;
@@ -612,7 +731,7 @@ export function sceneMeshes(device,globals,images,scene){
   const choose=device.createBindGroupLayout({entries:Array.from({length:6},(_,i)=>({binding:i,visibility:COMPUTE,buffer:{type:i===0?'read-only-storage':i===5?'uniform':'storage'}}))});
   const draw=device.createBindGroupLayout({entries:[0,1].map(i=>({binding:i,visibility:VERTEX,buffer:{type:'read-only-storage'}}))});
   const material=device.createBindGroupLayout({entries:Array.from({length:9},(_,i)=>({
-    binding:i,visibility:GPUShaderStage.FRAGMENT,...(i===8?{buffer:{type:'uniform'}}:i?{texture:{}}:{sampler:{}})
+    binding:i,visibility:GPUShaderStage.FRAGMENT|(i===8?VERTEX:0),...(i===8?{buffer:{type:'uniform'}}:i?{texture:{}}:{sampler:{}})
   }))});
   const select=device.createComputePipeline({label:'Cull instance spheres and generate commands',layout:device.createPipelineLayout({bindGroupLayouts:[globals,choose]}),
     compute:{module:device.createShaderModule({label:'Instance filter',code:cull})}});
@@ -642,13 +761,15 @@ export function sceneMeshes(device,globals,images,scene){
       const settings=new Float32Array([
         scale?.x??1,scale?.y??1,m.userData.detailScale??1,detail?m.userData.detailStrength:0,
         normal?.repeat.x??1,normal?.repeat.y??1,normal?.offset.x??0,normal?.offset.y??0,
-        m.aoMap?m.aoMapIntensity:0,m.roughness??1,m.metalness??0,+!!(normal&&!rock&&!arbor)
+        m.aoMap?m.aoMapIntensity:0,m.roughness??1,m.metalness??0,+!!(normal&&!rock&&!arbor),
+        ...(arbor?.barkSize?.value.toArray()??[1,1,0,0]),
+        arbor?.barkGain?.value??1.42,m.userData.paverDepth??0,m.userData.priory?1:m.userData.royalHall?2:0,0
       ]);
       const finish=gpuBuffer(device,settings,U().UNIFORM,'Surface finish');
-      set=bind(device,material,[detail?buildingSampler:images.sampler,images.view(rock?.[2]||m.userData.fibreField||m.map),
+      set=bind(device,material,[detail||arbor?.barkSize?buildingSampler:images.sampler,images.view(rock?.[2]||m.userData.fibreField||m.map),
         images.view(rock?.[3]||normal||(arbor?.barkColour?arbor.arbRelief?.value:arbor?.arborNormalMap?.value),images.flat),
         images.view(rock?.[8]||arbor?.barkColour?.value),images.view(arbor?.barkNormal?.value,images.flat),images.view(arbor?.arbMask?.value),
-        images.view(detail,images.flat),images.view(m.aoMap||m.roughnessMap),{buffer:finish}]);
+        images.view(detail,images.flat),images.view(arbor?.barkSurface?.value||m.aoMap||m.roughnessMap),{buffer:finish}]);
       materials.set(m,set);
     }
     return set;

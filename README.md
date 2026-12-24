@@ -68,7 +68,9 @@ Try [the meadow at 07:15](http://127.0.0.1:4196/?morning#flowers) to see backlit
 
 | Control | Action |
 | --- | --- |
-| Drag or use the arrow keys | Look around |
+| Left drag or arrow keys | Look around |
+| Hold right mouse | Fly forward at 360 m/s and drag to steer |
+| Shift / Z | Fly at four times cruise speed / slow down |
 | W A S D | Fly and strafe |
 | Space | Move along the camera’s up axis |
 | Q / E | Descend or ascend vertically |

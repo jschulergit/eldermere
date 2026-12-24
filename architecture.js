@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {pendingTexture} from './textures.js';
-import {BuildingSurface,buildingGrain,boardUV} from './buildingSurfaces.js';
+import {bridgeDeck,BuildingSurface,buildingGrain,boardUV} from './buildingSurfaces.js';
 import {greatHall} from './great-hall.js';
 import {lamps,lightField,afterDark} from './lamps.js';
 import {towns,bridges} from './routes.js';
@@ -36,7 +36,7 @@ export function buildArchitecture(scene,heightAt){
     if(!paneHeat)return;
     const p=new THREE.Vector3(u,v,w);
     if(parent!==scene)parent.localToWorld(p);
-    nightLights.source(p.toArray(),paneHeat*.62,4.3);
+    nightLights.source(p.toArray(),paneHeat*.62,4.3,0,paneHeat);
   }
   let seed=67381;
   const rnd=()=>((seed=Math.imul(1664525,seed)+1013904223>>>0)/4294967296);
@@ -65,6 +65,8 @@ export function buildArchitecture(scene,heightAt){
     });
     if(detail)materials[kind].detail(detail,scale,amount);
   }
+  materials.deck=bridgeDeck(materials.paving);
+  pitch.deck=pitch.paving;
   // Tint the perimeter of the six frosted panes and keep the luminous
   // centre small enough for the adjoining brass and iron to stay visible.
   materials.glow.onBeforeCompile=s=>{
@@ -867,7 +869,7 @@ export function buildArchitecture(scene,heightAt){
       const a=j*96/steps-48,b=(j+1)*96/steps-48;
       const A=deck(a),C=deck(b);
       for(const [z,z2,v,v2] of [[B,3.18,.21,.88],[3.18,-3.18,.88,.88],[-3.18,-B,.88,.21]]){
-        face('paving',0xd5c6ad,[a,A,z],[b,C,z],[b,C,z2],[a,A,z2],
+        face('deck',0xd5c6ad,[a,A,z],[b,C,z],[b,C,z2],[a,A,z2],
           [[a,B-z],[b,B-z],[b,B-z2],[a,B-z2]],[v,v,v2,v2]);
       }
       for(const s of [-1,1]){
@@ -1053,7 +1055,7 @@ export function buildArchitecture(scene,heightAt){
     }
     xyz.needsUpdate=rgba.needsUpdate=diameter.needsUpdate=true;
   }
-  for(const k of ['stone','paving','wood','plaster','slate','tile','gold','cloth'])lightField(materials[k]);
+  for(const k of ['stone','paving','deck','wood','plaster','slate','tile','floor','gold','cloth'])lightField(materials[k]);
   const lampsUpdate=nightLights.finish();
   function update(timeSeconds,night=0,camera,quality=1){
     const pos=camera?.position;

@@ -2,6 +2,7 @@ import * as T from 'three';
 import {townStops,bridgeStops,merchantMap,overBridge,visitView} from './atlas.js';
 import {animalStops} from './wildwood.js';
 const V=T.Vector3,el=id=>document.getElementById(id),clamp=T.MathUtils.clamp;
+const boostFactor=4;
 const landmarks=[
   ['Crown Vale',[69,81,261],[-18,46,-32],[.535,.675]],
   ['Stonebridge',[22,8.7,52],[-106,31,3],[.351,.534]],
@@ -24,7 +25,9 @@ const flora=[
   ['Heather Ridge',[309,76.6,-390],[-135,32,-105],null,'heather'],
   ['Thrift Point',[198,8.86,918],[176,4,931],null,'coast'],
   ['Meadow Pond',[388.93,42.95,-127.54],[386.25,40.65,-120],null,'pond'],
-  ['Deer Pond',[-196.13,32.07,780.87],[-197.5,28.93,788.75],null,'deerpond']
+  ['Deer Pond',[-196.13,32.07,780.87],[-197.5,28.93,788.75],null,'deerpond'],
+  ['River Pine',[-125.13,51.59,-53.39],[-124.62,51.44,-52.21],null,'riverpine'],
+  ['Roadside',[-362.23,24.96,140],[-362.48,23.25,137.6],null,'roadside']
 ];
 const village=[
   ['Stone Lane',[-115.3,6.28,40.08],[-118.8,6.03,34.25],null,'walls'],
@@ -34,7 +37,12 @@ const village=[
   ['Grape Walk',[-121.27,6.47,45.74],[-121.27,6.95,33],null,'grapes'],
   ['Priory Roses',[-153.37,6.62,45.43],[-153.68,8.73,35.6],null,'rosarium'],
   ['Bridge Lantern',[14.28,10.11,60.94],[15.34,8.93,57.25],null,'lantern'],
-  ['Harbour Lights',[43.3,4.37,128.8],[25.6,5.72,118.6],null,'sailboat']
+  ['Harbour Lights',[43.3,4.37,128.8],[25.6,5.72,118.6],null,'sailboat'],
+  ['Bridge Paving',[5,10.48,53.7],[-.65,6.18,52.55],null,'paving'],
+  ['Lantern Walk',[19.32,10.48,54.05],[14.15,7.51,55.66],null,'lamplit'],
+  ['Salt Lights',[-63,12,1040],[163,10,995],null,'saltlights'],
+  ['River Bend',[15,3.5,-243],[-101,-19.45,55],null,'riverbend'],
+  ['Castle Shore',[-27,24,-395],[-135,30,-105],null,'castleshore']
 ];
 const places=[...landmarks,...flora,...village],spots=[...places,...townStops,...bridgeStops,...animalStops];
 const route=[
@@ -44,7 +52,7 @@ const line=ix=>new T.CatmullRomCurve3(route.map(r=>new V(...r.slice(ix,ix+3))),t
 const posPath=line(0),lookPath=line(3);
 export function pilot(canvas,camera,land,refresh,time,woodland){
   const panel=el('panel'),hud=el('hud'),fov=el('fov'),speed=el('speed');
-  let index=0,drag=false,tour=false,at=0,timeout,heading=0,free=false,lastSegment=-1;
+  let index=0,dragPointer=null,fastForward=false,tour=false,at=0,timeout,heading=0,free=false,lastSegment=-1;
   const keys=new Set(),velocity=new V(),target=new V(),dir=new V(),right=new V(),look=new V(),axis=new V(0,1,0),cameraUp=new V();
   camera.rotation.order='YXZ';
   const labels=['N','NE','E','SE','S','SW','W','NW'];
@@ -130,7 +138,7 @@ export function pilot(canvas,camera,land,refresh,time,woodland){
   };
   function close(){panel.close();canvas.focus();}
   function open(section){
-    keys.clear();drag=false;velocity.setScalar(0);
+    clearInput();
     for(const s of panel.querySelectorAll('section'))s.hidden=s.id!==section;
     if(section==='atlas'){
       showLayer(spots[index]);
@@ -184,12 +192,25 @@ export function pilot(canvas,camera,land,refresh,time,woodland){
     camera.rotation.y+=x;camera.rotation.x=clamp(camera.rotation.x+y,-1.54,1.54);camera.rotation.z=0;
   };
   let mx,my;
-  canvas.onpointerdown=e=>{canvas.focus();canvas.setPointerCapture(e.pointerId);drag=true;mx=e.clientX;my=e.clientY;};
+  // Pointer events report a second button press or release as a move during a drag.
+  function readButtons(e){
+    fastForward=e.pointerType==='mouse'&&(e.buttons&2)!==0;
+  }
+  function endDrag(){dragPointer=null;fastForward=false;}
+  canvas.onpointerdown=e=>{
+    if(dragPointer!==null)return;
+    canvas.focus();canvas.setPointerCapture(e.pointerId);dragPointer=e.pointerId;
+    mx=e.clientX;my=e.clientY;readButtons(e);
+    if(fastForward)manual();
+  };
   canvas.onpointermove=e=>{
-    if(!drag)return;
+    if(dragPointer!==e.pointerId)return;
+    readButtons(e);
     manual();const f=camera.fov*.000048;rotations((mx-e.clientX)*f,(my-e.clientY)*f);mx=e.clientX;my=e.clientY;
   };
-  canvas.onlostpointercapture=canvas.onpointerup=canvas.onpointercancel=()=>drag=false;
+  canvas.onlostpointercapture=canvas.onpointerup=canvas.onpointercancel=e=>{
+    if(dragPointer===e.pointerId)endDrag();
+  };
   canvas.oncontextmenu=e=>e.preventDefault();
   canvas.onwheel=e=>{e.preventDefault();speed.value=clamp(Math.round((+speed.value)*Math.pow(1.17,-Math.sign(e.deltaY))),3,90);speed.oninput();note('Flight speed  ·  '+speed.value+' m/s');};
   const codes=['KeyW','KeyS','KeyA','KeyD','KeyE','KeyQ','Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'];
@@ -219,13 +240,13 @@ export function pilot(canvas,camera,land,refresh,time,woodland){
     if(e.code==='KeyF')fullscreen();
     if(e.code==='KeyG')fly();
     if(e.code==='Escape'){
-      keys.clear();drag=false;lastSegment=-1;
+      clearInput();lastSegment=-1;
       jump(0);hud.classList.remove('off');
     }
     if(/^Digit[0-9]$/.test(e.code))jump((+e.code[5]||10)-1);
   });
   window.addEventListener('keyup',e=>keys.delete(e.code));
-  function clearInput(){drag=false;keys.clear();velocity.setScalar(0);}
+  function clearInput(){endDrag();keys.clear();velocity.setScalar(0);}
   const hash=location.hash.slice(1);
   const subject=['waterhole','berries','pursuit','herd','stags','showcase'].includes(hash)?woodland.selectEvent(hash):null;
   const findView=slug=>slug==='grove'?9:slug==='landing'?8:spots.findIndex(s=>s[4]&&s[4]===slug);
@@ -255,31 +276,45 @@ export function pilot(canvas,camera,land,refresh,time,woodland){
       posPath.getPoint(at,p);lookPath.getPoint(at,look);
       p.y=Math.max(p.y,land.heightAt(p.x,p.z)+20);camera.lookAt(look);
     }else if(!woodland.focus){
-      rotations(dt*1.2*(key('ArrowLeft')-key('ArrowRight')),dt*(key('ArrowUp')-key('ArrowDown')));
-      camera.getWorldDirection(dir);right.crossVectors(dir,axis).normalize();
-      const boost=key('ShiftLeft')||key('ShiftRight');
-      const gain=boost?4:key('KeyZ')?.22:1;
-      const nave=Math.max(Math.abs(p.x+154-.034*(p.z-25))-6.6,Math.abs(p.z-25)-12,p.y-16);
-      const hall=Math.max(Math.abs(p.x+135)-9,Math.abs(p.z+105.5)-8,p.y-64);
-      const grove=index===9?Math.hypot(p.x-119.78,p.z-6.24,Math.max(0,p.y-48))-6:Infinity;
-      const roomWeight=1-T.MathUtils.smoothstep(Math.min(nave,hall,grove),0,5);
-      const cruise=T.MathUtils.lerp(+speed.value,Math.min(2.8,+speed.value),roomWeight);
-      target.copy(dir).multiplyScalar(key('KeyW')-key('KeyS')).addScaledVector(right,key('KeyD')-key('KeyA'));
-      // Space follows the top of the frame. Q and E stay world vertical.
-      if(key('Space'))target.add(cameraUp.copy(axis).applyQuaternion(camera.quaternion));
-      target.y+=key('KeyE')-key('KeyQ');
-      target.normalize().multiplyScalar(cruise*gain);
-      velocity.lerp(target,1-Math.exp(-dt*(9.2+6.*roomWeight)));
-      p.addScaledVector(velocity,dt);
-      p.x=clamp(p.x,-2250,2250);p.z=clamp(p.z,-2250,2250);
-      let floor=Math.max(land.pondLevelAt(p.x,p.z),land.heightAt(p.x,p.z))+.95;
-      if(nave<=0)floor=Math.max(floor,6.57+.5*T.MathUtils.smoothstep(21-p.z,0,1.5));
-      if(hall<=0)floor=Math.max(floor,52.38+.54*T.MathUtils.smoothstep(-107-p.z,0,1.5));
-      if(Math.abs(p.z-53)<4.8&&p.x>-49&&p.x<47&&p.y>4.5)floor=Math.max(floor,7.42-.0005*p.x*p.x);
-      p.y=clamp(p.y,overBridge(p,floor),2470);
+      // Sample the ground and narrow bridge decks even during slow frames.
+      const steps=Math.max(1,Math.ceil(dt*60));
+      for(let i=0;i<steps;i++)move(dt/steps,p);
     }
     heading=T.MathUtils.euclideanModulo(-camera.rotation.y*180/Math.PI+180,360)-180;
     el('ruler').style.transform='translate3d('+(-heading*2.8).toFixed(2)+'px,0,0)';
+  }
+  function move(dt,p){
+    rotations(dt*1.2*(key('ArrowLeft')-key('ArrowRight')),dt*(key('ArrowUp')-key('ArrowDown')));
+    camera.getWorldDirection(dir);right.crossVectors(dir,axis).normalize();
+    const boost=key('ShiftLeft')||key('ShiftRight');
+    const gain=boost?boostFactor:key('KeyZ') ? .22 : 1;
+    const nave=Math.max(Math.abs(p.x+154-.034*(p.z-25))-6.6,Math.abs(p.z-25)-12,p.y-16);
+    const hall=Math.max(Math.abs(p.x+135)-9,Math.abs(p.z+105.5)-8,p.y-64);
+    const grove=index===9?Math.hypot(p.x-119.78,p.z-6.24,Math.max(0,p.y-48))-6:Infinity;
+    const roomWeight=boost?0:1-T.MathUtils.smoothstep(Math.min(nave,hall,grove),0,5);
+    const cruise=T.MathUtils.lerp(+speed.value,Math.min(2.8,+speed.value),roomWeight);
+    target.copy(dir).multiplyScalar(key('KeyW')-key('KeyS')).addScaledVector(right,key('KeyD')-key('KeyA'));
+    // Space follows the top of the frame. Q and E stay world vertical.
+    if(key('Space'))target.add(cameraUp.copy(axis).applyQuaternion(camera.quaternion));
+    target.y+=key('KeyE')-key('KeyQ');
+    if(fastForward){
+      // Keep only keyboard momentum when the button is released.
+      velocity.copy(target).normalize().multiplyScalar(cruise*gain);
+      if(!key('KeyW'))target.add(dir);
+      p.addScaledVector(target.normalize(),+speed.max*boostFactor*dt);
+    }else{
+      target.normalize().multiplyScalar(cruise*gain);
+      // Integrate the exponential velocity curve over the whole interval.
+      const rate=9.2+6*roomWeight,blend=-Math.expm1(-dt*rate);
+      p.addScaledVector(velocity,blend/rate).addScaledVector(target,dt-blend/rate);
+      velocity.lerp(target,blend);
+    }
+    p.x=clamp(p.x,-2250,2250);p.z=clamp(p.z,-2250,2250);
+    let floor=Math.max(land.pondLevelAt(p.x,p.z),land.heightAt(p.x,p.z))+.95;
+    if(nave<=0)floor=Math.max(floor,6.57+.5*T.MathUtils.smoothstep(21-p.z,0,1.5));
+    if(hall<=0)floor=Math.max(floor,52.38+.54*T.MathUtils.smoothstep(-107-p.z,0,1.5));
+    if(Math.abs(p.z-53)<4.8&&p.x>-49&&p.x<47&&p.y>4.5)floor=Math.max(floor,7.42-.0005*p.x*p.x);
+    p.y=clamp(p.y,overBridge(p,floor),2470);
   }
   // Exercise both close and landscape render paths before showing the scene.
   return {step,clearInput,alternate:()=>jump(start===9?0:9),restore:()=>jump(start,subject)};

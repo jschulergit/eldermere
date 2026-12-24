@@ -241,8 +241,8 @@ const reliefMix=`
  float coarseMask=1.-smoothstep(64.,138.,vdist);
  float soilAO=1.,soilRough=.89;
  if(coarseMask>0.){
-   vec3 grassy=sedimentScan(gp*.37,vec2(0.));
-   vec3 stones=sedimentScan(gp*.24,vec2(.5,0.));
+   vec3 grassy=groundScan(gp*.37,vec2(0.),gpDX*.37,gpDY*.37);
+   vec3 stones=groundScan(gp*.24,vec2(.5,0.),gpDX*.24,gpDY*.24);
    vec3 rock=sedimentScan(geoP.xz*.081,vec2(0.,.5));
    vec3 bankSand=sedimentScan(gp*.059,vec2(.5));
    vec3 materialScan=mix(mix(mix(grassy,bankSand,sand),rock,stone),stones,path);
@@ -255,7 +255,6 @@ const reliefMix=`
 `;
 const fragmentLib=`
 varying float poreAO;
-uniform highp sampler2D sedimentAtlas;
 vec3 sedimentScan(vec2 uv,vec2 origin){
   return textureGrad(sedimentAtlas,clamp(fract(uv),.002,.998)*.5+origin,
     dFdx(uv)*.5,dFdy(uv)*.5).rgb;
@@ -286,23 +285,34 @@ function scanLayers(maps){
 // these arrays across preset changes. WebGPU has its own texture storage.
 export function terrainLayers(uniforms,maps){
   if(!uniforms.earthColour){
+    uniforms.sedimentAtlas={value:maps.surface};
     uniforms.earthColour={value:scanLayers(maps.filter((_,i)=>i%2===0))};
     uniforms.earthNormal={value:scanLayers(maps.filter((_,i)=>i%2===1))};
   }
   return uniforms;
 }
+// Both the ordinary tiles and displaced patches must occlude the view
+// from below the water, including rays that emerge inside a bank.
+export function terrainMaterial(){
+  const mat=new T.MeshStandardMaterial({roughness:.89});
+  mat.shadowSide=T.FrontSide;
+  mat.onBeforeRender=(_renderer,_scene,camera)=>{
+    mat.side=camera.userData.waterReflection?T.DoubleSide:T.FrontSide;
+  };
+  return mat;
+}
 function material(maps,uniforms,geoLib,geoMix,scans,lamps){
-  const mat=new T.MeshStandardMaterial({roughness:.89}),depth=new T.MeshDepthMaterial({depthPacking:T.RGBADepthPacking});
-  mat.shadowSide=T.FrontSide;depth.side=T.FrontSide;
+  const mat=terrainMaterial(),depth=new T.MeshDepthMaterial({depthPacking:T.RGBADepthPacking});
+  depth.side=T.FrontSide;
   mat.onBeforeCompile=s=>{
-    Object.assign(s.uniforms,terrainLayers(uniforms,maps),scans.uniforms,{sedimentAtlas:{value:maps.surface}});
+    Object.assign(s.uniforms,terrainLayers(uniforms,maps),scans.uniforms);
     s.vertexShader=groundGL+'varying float poreAO; centroid varying vec3 geoP;varying vec3 geoN;varying float damp;\n'+s.vertexShader
       .replace('#include <beginnormal_vertex>','vec3 soilPoint=terrace();\n#include <beginnormal_vertex>\nobjectNormal=contactNormal;')
       .replace('#include <begin_vertex>','vec3 transformed=soilPoint;geoP=soilPoint;geoN=contactNormal;damp=wetLevel;poreAO=cavities;');
     const ground=geoMix.replace('diffuseColor.rgb=pow(max(albedo,vec3(.01)),vec3(2.17))*shade;',reliefMix);
     s.fragmentShader=geoLib+fragmentLib+s.fragmentShader
       .replace('#include <map_fragment>',ground)
-      .replace('#include <roughnessmap_fragment>','float roughnessFactor=soilRough;')
+      .replace('#include <roughnessmap_fragment>','float roughnessFactor=clamp(soilRough+surfaceRoughness,.2,.99);')
       .replace('#include <normal_fragment_maps>','normal=normalize(mat3(viewMatrix)*worldN);')
       .replace('#include <aomap_fragment>','reflectedLight.indirectDiffuse*=soilAO;reflectedLight.indirectSpecular*=soilAO;');
   };

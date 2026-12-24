@@ -218,9 +218,11 @@ async function run(){
   }
   let clock=9,prev=performance.now(),lastFps=prev,frames=0,total=0,warming=false;
   function frame(now){
-    const dt=Math.min(.055,Math.max(0,(now-prev)/1000));prev=now;
+    const elapsed=Math.max(0,(now-prev)/1000);prev=now;
+    const dt=Math.min(.055,elapsed);
     if(el('animate').checked)clock+=dt;
-    motion.step(dt);
+    // Flight follows wall time even below 18 fps. Limit catch-up after long stalls.
+    motion.step(Math.min(.5,elapsed));
     const hour=time.sample();
     const cinematic=quality===3,level=Math.min(quality,2);
     light.update(hour,cinematic);

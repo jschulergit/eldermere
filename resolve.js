@@ -169,32 +169,42 @@ void main(){
   if(old.w<=0.||any(greaterThan(abs(uv-.5),vec2(.499))))trust=0.;
   vec3 a=texture2D(frame,tc).rgb;
   vec3 lo=a,hi=a,mean=a,second=a*a;
+  vec2 gradient=vec2(0.);
   for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){
     if(i==0&&j==0)continue;
     vec3 c=texture2D(frame,tc+pixel*vec2(float(i),float(j))).rgb;
     lo=min(lo,c);hi=max(hi,c);mean+=c;second+=c*c;
+    gradient+=vec2(float(i),float(j))*sqrt(max(0.,luma(c)));
   }
   mean/=9.;
   vec3 sigma=sqrt(max(second/9.-mean*mean,vec3(0.)));
+  // Use fixed pixel centres and filter along silhouettes before reprojecting
+  // history. Mirror, sky and transparent details then share a stable grid.
+  float edge=smoothstep(.085,.43,luma(sigma)/(.038+luma(mean)));
+  if(edge>.001){
+    float magnitude=length(gradient);
+    vec2 tangent=vec2(-gradient.y,gradient.x)*(.95/max(.001,magnitude))*pixel;
+    vec3 along=.5*(textureLod(frame,tc+tangent,0.).rgb+textureLod(frame,tc-tangent,0.).rgb);
+    float isolated=smoothstep(.52,1.85,abs(luma(a-mean))/max(.001,luma(sigma)));
+    float core=smoothstep(.055,.43,luma(a-mean));
+    vec3 filtered=mix(a,along,.64*smoothstep(.04,.28,magnitude));
+    a=mix(a,mix(filtered,mean,.12+.34*isolated),edge*(1.-.54*core));
+  }
   vec4 fill=texture2D(bounce,tc);
   vec3 add=fill.rgb*clamp(sqrt(max(a,vec3(.002)))*1.32,.19,1.)+
     fill.a*mix(vec3(1.,.912,.747),vec3(1.,.682,.37),dusk);
   if(z<farZ*.994)a=waterReflection(a,view,pos);
   vec3 exposed=(a+add)*(2.*texture2D(adapted,vec2(.5)).r);
   vec3 scale=exposed/max(a+add,vec3(.0001));
-  lo=max(lo,mean-1.47*sigma);hi=min(hi,mean+1.47*sigma);
+  lo=max(lo,mean-1.65*sigma);hi=min(hi,mean+1.65*sigma);
   vec3 priorColor=clamp(history.rgb,(lo+add)*scale-.005,(hi+add)*scale+.005);
   float movement=length((uv-tc)/pixel);
   float historyWeight=mix(.904,.54,smoothstep(.8,22.,movement));
   float reject=smoothstep(.1,.56,abs(luma(priorColor)-luma(exposed)));
   vec3 resolved=mix(exposed,priorColor,trust*historyWeight*(1.-.42*reject));
-  // Very thin moving geometry can invalidate the previous depth sample.
-  // Give those pixels a modest, variance-limited spatial reconstruction.
-  resolved=mix(resolved,(mean+add)*scale,(.07+.28*(1.-trust))*smoothstep(.022,.18,luma(sigma)));
   gl_FragColor=vec4(max(resolved,vec3(0.)),log2(1.+z)/14.);
 }`;
 
-const shifts=[[.5,.3333],[.25,.6667],[.75,.1111],[.125,.4444],[.625,.7778],[.375,.2222],[.875,.5556],[.0625,.8889]];
 export function makeResolve(renderer,camera,buffers,shared,sun,close,land){
   const drawCam=new T.OrthographicCamera(-1,1,1,-1,0,1);
   const quad=new T.Mesh(new T.PlaneGeometry(2,2));quad.frustumCulled=false;
@@ -213,7 +223,6 @@ export function makeResolve(renderer,camera,buffers,shared,sun,close,land){
   const pass=(material,out)=>{quad.material=material;renderer.setRenderTarget(out);renderer.render(quad,drawCam)};
   let frame=0,previous=0,beforeNight=0,valid=false;
   const position=new T.Vector3(),rotation=new T.Quaternion();
-  const rebuild=()=>camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
   return {
     begin(enabled,w,h){
       if(!enabled){
@@ -224,8 +233,6 @@ export function makeResolve(renderer,camera,buffers,shared,sun,close,land){
         for(const target of buffer)target.setSize(w,h);
         gi.setSize(Math.ceil(w*.5),Math.ceil(h*.5));valid=false;
       }
-      const jitter=shifts[frame%shifts.length],a=camera.projectionMatrix.elements;
-      a[8]=(jitter[0]-.5)*2/w;a[9]=(jitter[1]-.5)*2/h;rebuild();
     },
     finish(input,night){
       const now=performance.now(),i=frame++%2;
@@ -244,7 +251,6 @@ export function makeResolve(renderer,camera,buffers,shared,sun,close,land){
       pass(sample,bloom);pass(expose,ev[i]);pass(integrate,gi);pass(blend,buffer[i]);
       position.copy(camera.position);rotation.copy(camera.quaternion);
       q.oldVP.value.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
-      camera.projectionMatrix.elements[8]=camera.projectionMatrix.elements[9]=0;rebuild();
       valid=true;previous=now;beforeNight=night;
       return buffer[i].texture;
     }

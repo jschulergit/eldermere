@@ -31,11 +31,12 @@ Press **G** to follow a 108-second loop over the bridge, past the castle, across
 
 | Control | Action |
 | --- | --- |
-| Drag the scene or use arrow keys | Look around |
+| Left drag or arrow keys | Look around |
+| Hold right mouse | Fly forward at 360 m/s and drag to steer. Release to return to keyboard control. |
 | W, A, S, D | Fly forward, left, back and right |
 | Space | Hold to move along the camera’s local up axis |
 | Q / E | Descend / ascend vertically |
-| Shift / Z | Hold to accelerate / slow down |
+| Shift / Z | Fly at four times the selected cruise speed / slow down |
 | Mouse wheel | Change cruising speed |
 | 1 to 6 | Visit Crown Vale, Stonebridge, Millfields, Mirror Lake, the Watchtower or the island overlook |
 | 7 / 8 | Enter the Priory / Great Hall |
@@ -51,7 +52,7 @@ Press **G** to follow a 108-second loop over the bridge, past the castle, across
 | H / F | Toggle the interface / fullscreen |
 | ? | Show controls |
 
-Press **7** and fly up the aisle to see the rose window, stone ribs and candlelit altar. Press **8** for a view from the keep's entrance toward the throne. Both rooms open directly onto the landscape. Back out through the doors with **S**. Flight slows near each doorway for close inspection. Hold **Z** for finer control or **Shift** to accelerate.
+Press **7** and fly up the aisle to see the rose window, stone ribs and candlelit altar. Press **8** for a view from the keep's entrance toward the throne. Both rooms open directly onto the landscape. Back out through the doors with **S**. Ordinary flight slows near each doorway and at Oak Grove for close inspection. Hold **Z** for finer control. **Shift** and the right mouse button bypass that slowdown. Neither changes the speed set with the wheel.
 
 Press **0** to start beside an old oak. Hold **Z** and use **A** or **D** to move sideways across the bark. Follow the trunk upward with **E** to see how the branches divide. Move beyond the grove to return to cruising speed. Use **H** to hide the interface. The local server also accepts a [direct link to Oak Grove](http://127.0.0.1:4196/#grove).
 

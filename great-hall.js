@@ -88,6 +88,7 @@ export function greatHall({scene,world,materials,pitch,place,box,beam,panel,roun
       return lit;
     }
     const clone=mat.clone();
+    clone.userData.royalHall=true;
     const source=mat.onBeforeCompile;
     clone.onBeforeCompile=shader=>{
       source.call(mat,shader);

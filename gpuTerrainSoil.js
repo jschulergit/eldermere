@@ -12,6 +12,13 @@ fn colourScan(layer:i32,uv:vec2f,lod:f32)->vec3f{
 fn normalScan(layer:i32,uv:vec2f,lod:f32)->vec2f{
   return textureSampleLevel(grain,repeating,uv,layer,lod).rg-.5;
 }
+// Reconstruct slopes before blending. The gravel scan's mean XY
+// vector is off-centre. Leaving that tilt in would light every road
+// from the same side. The top of a source image faces negative Z.
+fn earthSlope(scan:vec3f,layer:i32)->vec2f{
+  let centre=select(vec2f(.5),vec2f(.472,.486),layer==2);
+  return (scan.rg-centre)*vec2f(2.,-2.)/max(.60,2.*scan.b-1.);
+}
 fn soilScan(uv:vec2f,offset:vec2f,lod:f32)->vec3f{
   let level=clamp(lod+.68,0.,7.);
   let pad=.6*exp2(ceil(level))/2048.;
@@ -61,11 +68,12 @@ fn materialAt(p:vec2f,texel:f32)->Soil{
   let marsh=gravel*vec3f(1.03,.88,.71)+broad*vec3f(.25,.24,.12);
   let packed=max(path,silt);
   let bare=max(sand,packed);
-  let bn=normalScan(0,p*.37,lod-1.434);
-  let pn=normalScan(2,p*.24,lod-2.059);
-  let rn=normalScan(3,broadUV,lod-4.);
-  let nn=mix(bn*.52+rn*.6,pn*(.85-.29*rut),bare);
-  var detail=vec3f(nn.x,0.,-nn.y);
+  let bn=earthSlope(textureSampleLevel(grain,repeating,p*.37,0,lod-1.434).rgb,0);
+  let pn=earthSlope(textureSampleLevel(grain,repeating,p*.24,2,lod-2.059).rgb,2);
+  let rn=earthSlope(textureSampleLevel(grain,repeating,broadUV,3,lod-4.).rgb,3);
+  let grassyCrown=max(sand,packed*(1.-.45*crown*road));
+  let nn=mix(bn*.43+rn*.39,pn*.58*(1.-.22*rut),grassyCrown);
+  var detail=vec3f(nn.x,0.,nn.y);
   var base=mix(leaf,beach,sand);
   let close=1.-smoothstep(.022,.16,texel);
   let pos=vec3f(p.x,h.x,p.y);
@@ -107,7 +115,7 @@ fn materialAt(p:vec2f,texel:f32)->Soil{
     let litter=colourScan(0,local*.69,lod-.019);
     let gritN=normalScan(2,local,lod+.516);
     let blades=normalScan(0,local*.69,lod-.019);
-    let ds=transpose(twist)*(mix(blades*.36,gritN*.51,bare)*vec2f(1.,-1.));
+    let ds=transpose(twist)*(mix(blades*.36,(gritN+vec2f(.028,.014))*.51,grassyCrown)*vec2f(1.,-1.));
     var micro=vec3f(ds.x,0.,ds.y);
     var reliefTint=mix(litter.g-.51,grit.g-.415,bare);
     if(rock>.001){
@@ -155,6 +163,41 @@ fn atlasUV(xz:vec2f,level:u32)->vec2f{
   let origin=vec2f(vec2u(slot%16u,slot/16u)*128u+4u);
   return (origin+fract(v)*120.)/vec2f(textureDimensions(leaseColour));
 }
+// The upper quadrants hold occlusion, roughness and height for grass and
+// gravel. Carry unwrapped derivatives across repeat seams. Keep the filter
+// footprint inside its quadrant even when the view is nearly horizontal.
+fn groundScan(q:vec2f,offset:vec2f,du:vec2f,dv:vec2f)->vec3f{
+  let pad=clamp(abs(du)+abs(dv),vec2f(.0005),vec2f(.06));
+  let st=offset+.5*clamp(fract(q),pad,1.-pad);
+  return textureSampleGrad(strata,clamped,st,.5*du,.5*dv).rgb;
+}
+fn groundPair(q:vec2f,path:f32,dx:vec2f,dy:vec2f)->vec3f{
+  var grass=vec3f(0.);var stone=vec3f(0.);
+  if(path<1.){grass=groundScan(q*.37,vec2f(0.),dx*.37,dy*.37);}
+  if(path>0.){stone=groundScan(q*.24,vec2f(.5,0.),dx*.24,dy*.24);}
+  return mix(grass,stone,path);
+}
+// Intersect the eye ray with the scanned surface. The cached colour and
+// directly sampled normals use the same hit, including on the road verge.
+fn groundHit(xz:vec2f,ray:vec2f,path:f32,dx:vec2f,dy:vec2f)->vec2f{
+  let mid=mix(.370,.357,path);
+  let step=1./9.;
+  var last=0.;
+  for(var i=0;i<=9;i++){
+    let t=f32(i)*step;
+    let h=groundPair(xz+ray*(.5-t),path,dx,dy).b;
+    let gap=clamp(.5-1.85*(h-mid),0.,1.)-t;
+    if(gap<=0.){
+      let hit=t-step*clamp(-gap/max(.0001,last-gap),0.,1.);
+      return xz+ray*(.5-max(0.,hit));
+    }
+    last=gap;
+  }
+  return xz;
+}
+fn sampleSlope(p:vec2f,layer:i32,gx:vec2f,gy:vec2f)->vec2f{
+  return earthSlope(textureSampleGrad(grain,repeating,p,layer,gx,gy).rgb,layer);
+}
 fn readPage(uv:vec2f)->Soil{
   return Soil(textureSampleLevel(leaseColour,clamped,uv,0.),textureSampleLevel(leaseDetail,clamped,uv,0.));
 }
@@ -178,41 +221,104 @@ struct SoilOutput {
 }
 @fragment fn groundFS(surface:GroundVertex)->SoilOutput{
   let p=surface.position;
-  let rotation=mat2x2f(.6,-.8,.8,.6);
-  let microUV=rotation*p.xz*1.21;
-  let dx=dpdx(microUV);
-  let dy=dpdy(microUV);
+  // Physical page resolution depends on distance and budget. Recover
+  // sub-page detail from the compressed scans with the actual screen
+  // footprint, using the same projections as the cached colour layers.
+  var xz=p.xz;
+  let gx=dpdx(xz);let gy=dpdy(xz);
+  let uv=earthUV(xz);
+  let masks=textureSampleLevel(biome,clamped,uv,0.);
+  let track=1.-smoothstep(.017,.072,abs(masks.a-.786));
+  let det=gx.x*gy.y-gy.x*gx.y;
+  let rutGradient=dpdx(track)*vec2f(gy.y,-gy.x)+dpdy(track)*vec2f(-gx.y,gx.x);
+  let rutSlope=rutGradient*(.037*sign(det)/max(1.e-11,abs(det)));
   if(p.y<=0.||(g.size.z<0.&&p.y<g.moon.w-.012)){discard;}
   let d=length(g.eye.xyz-p);
-  let material=virtualGround(p.xz,d);
-  var grainSlope=material.detail.xy-.5;
   let baseN=normalize(surface.face);
   let tangent=earthTangent(baseN);
+  let V=normalize(g.eye.xyz-p);
+  let footprint=max(length(gx),length(gy));
+  let near=(1.-smoothstep(16.,72.,d))*smoothstep(.39,.81,baseN.y);
+  let fine=(1.-smoothstep(5.,36.,d))*(1.-smoothstep(.009,.046,footprint));
+  let cliffMask=textureSampleLevel(gradient,clamped,uv,0.).a;
+  let exposed=near*smoothstep(.9,2.7,p.y);
+  let ndv=dot(V,baseN);
+  let trace=exposed*(1.-smoothstep(4.,14.,d))*(1.-smoothstep(.006,.018,footprint))*
+            (1.-smoothstep(.18,.68,cliffMask))*smoothstep(.12,.4,ndv);
+  if(trace>.001){
+    let path=max(smoothstep(.07,.85,masks.b),smoothstep(.29,.53,masks.a));
+    let ray=(V.xz-baseN.xz*ndv)*(mix(.042,.052,path)*trace/max(.32,ndv));
+    xz=groundHit(xz,ray,path,gx,gy);
+  }
+  let material=virtualGround(xz,d);
+  var grainSlope=material.detail.xy-.5;
   let wet=material.detail.a;
-  // Preserve sub-page leaf veins, grit and pore detail at grazing angles.
-  // The derivative footprint also suppresses sparkle on distant ground.
   var modulation=1.;
   var moisture=g.ground.w;
-  let close=(1.-smoothstep(3.,19.,d))*smoothstep(.45,.82,baseN.y);
-  if(close>.001){
-    let masks=textureSampleLevel(biome,clamped,earthUV(p.xz),0.);
-    let stone=wet>.51||p.y<1.7||masks.a>.33||masks.b>.36;
-    let layer=select(0,2,stone);
-    let vein=textureSampleGrad(pigments,repeating,microUV,layer,dx,dy).g;
-    let ripple=textureSampleGrad(grain,repeating,microUV,layer,dx,dy).xy-.5;
-    grainSlope+=transpose(rotation)*(ripple*vec2f(.58,-.58))*close;
-    modulation+=close*clamp((vein-select(.51,.415,stone))*.87,-.26,.33);
-    moisture*=1.+close*(smoothstep(.49,.71,vein)-.35);
+  var cavity=1.;
+  var microRough=0.;
+  if(near>.001){
+    let broadUV=xz*.062+sin(xz.yx*.11)*.038;
+    let roughGrass=textureSampleGrad(pigments,repeating,broadUV,3,gx*.062,gy*.062).g;
+    let grass=textureSampleGrad(pigments,repeating,xz*.37,0,gx*.37,gy*.37).g;
+    let contrast=(roughGrass-.38)*.35+(grass-.51)*.43;
+    let road=smoothstep(.29,.53,masks.a+contrast*.36);
+    let path=max(smoothstep(.07,.85,masks.b+contrast*.84),road);
+    let cliff=smoothstep(.05,.94,cliffMask+contrast*1.24);
+    let crown=smoothstep(.865,.98,masks.a)*smoothstep(.41,.64,roughGrass);
+    let shoulder=max(path*(1.-.45*crown*road),wet);
+    let ground=exposed*(1.-cliff*(1.-path));
+    let turf=sampleSlope(xz*.37,0,gx*.37,gy*.37)*2.42+
+             sampleSlope(broadUV,3,gx*.062,gy*.062)*.56;
+    let gravel=sampleSlope(xz*.24,2,gx*.24,gy*.24)*1.93*(1.-.22*track*road);
+    var tilt=mix(turf,gravel,shoulder)+rutSlope*road;
+    if(fine>.001){
+      let turn=mat2x2f(.8,.6,-.6,.8);
+      let local=turn*xz*1.43;
+      let du=turn*gx*1.43;let dv=turn*gy*1.43;
+      let grit=sampleSlope(local,2,du,dv);
+      let blades=sampleSlope(local*.69,0,du*.69,dv*.69);
+      tilt+=transpose(turn)*mix(blades*.94,grit*.66,shoulder)*fine;
+      // Recover individual blades and stones from the same texels as
+      // their normals. Avoid a hard dirt/grass switch at the road verge.
+      let pebbles=textureSampleGrad(pigments,repeating,xz*.24,2,gx*.24,gy*.24).g;
+      let primary=mix(grass-.515,pebbles-.414,shoulder);
+      let microGrass=textureSampleGrad(pigments,repeating,local*.69,0,du*.69,dv*.69).g;
+      let microRock=textureSampleGrad(pigments,repeating,local,2,du,dv).g;
+      let veins=mix(microGrass-.515,microRock-.414,shoulder);
+      // Centre the independent scans so the gravel keeps its original
+      // colour. Humps catch light even when the whole road is shaded.
+      // Catch the broader contours of individual stones and turf clumps.
+      // The derivatives span 16 mm. The original high-frequency normals
+      // still supply the fine grain on top.
+      let k=vec2f(.008,0.);
+      let ridgeSlope=vec2f(
+        groundPair(xz-k.xy,shoulder,gx,gy).b-groundPair(xz+k.xy,shoulder,gx,gy).b,
+        groundPair(xz-k.yx,shoulder,gx,gy).b-groundPair(xz+k.yx,shoulder,gx,gy).b);
+      tilt+=ridgeSlope*mix(2.60,2.05,shoulder)*fine;
+      let relief=groundPair(xz,shoulder,gx,gy);
+      let occlusion=relief.r-mix(.740,.412,shoulder);
+      let ridge=relief.b-mix(.370,.357,shoulder);
+      let depth=clamp((.97-.20*shoulder)*occlusion+1.32*ridge,-.51,.37);
+      modulation+=ground*fine*clamp(.83*veins+.36*primary+.55*depth,-.38,.41);
+      cavity+=ground*fine*clamp(.56*depth+.24*primary,-.39,.24);
+      microRough=ground*fine*clamp(-.12-.38*ridge-.17*veins,-.22,.08);
+      moisture*=1.+ground*fine*(smoothstep(.04,.24,veins)-.35);
+    }
+    tilt*=inverseSqrt(1.+.29*dot(tilt,tilt));
+    grainSlope=mix(grainSlope,tilt,ground);
   }
   let n=normalize(baseN+grainSlope.x*tangent+grainSlope.y*cross(tangent,baseN));
-  let roughness=clamp(material.pigment.a-.11*moisture,.2,.99);
-  let ao=material.detail.b*surface.cavity;
+  let roughness=clamp(material.pigment.a+microRough-.11*moisture,.2,.99);
+  let ao=material.detail.b*surface.cavity*cavity;
   let albedo=modulation*pow(max(vec3f(.001),material.pigment.rgb),vec3f(2.17));
   let lit=shadeAt(p+baseN*.026);
-  let sky=mix(g.ground.rgb,g.sky.rgb,.5+.5*n.y);
+  // A horizontal surface sees almost constant hemispherical light.
+  // Use a broad patch of open sky to reveal subtle slopes under cover.
+  let skyTilt=clamp(1.+.56*exposed*dot(n-baseN,vec3f(.66,.55,-.51)),.59,1.34);
+  let sky=mix(g.ground.rgb,g.sky.rgb,.5+.5*n.y)*skyTilt;
   let sun=g.key.rgb*max(.0,dot(n,g.sun.xyz))*lit;
   let diffuse=albedo*(sky*ao+sun*sqrt(ao))*.31830989;
-  let V=normalize(g.eye.xyz-p);
   let H=normalize(g.sun.xyz+V);
   let nv=max(.02,dot(n,V));
   let nh=max(0.,dot(n,H));
@@ -225,7 +331,7 @@ struct SoilOutput {
   let gv=mix(nv,1.,k);
   let gl=mix(max(.0,dot(n,g.sun.xyz)),1.,k);
   let spec=min(.9,.25*distribution*fresnel/(gv*gl));
-  let result=diffuse+spec*sun*ao+lamplight(p,n,albedo)*ao;
+  let result=diffuse+spec*sun*ao+lamplight(p,n,albedo,roughness)*ao;
   return SoilOutput(vec4f(haze(result,p),1.),velocity(surface.current,surface.previous));
 }
 `;

@@ -88,11 +88,14 @@ export async function gpuTerrain({device,globals,code,land,maps}){
     label:entryPoint,layout:pipelineLayout(last),compute:{module:module(entryPoint,source),entryPoint}
   });
   const surface=module('Displaced terrain and soil',terrainVertex+soilWGSL+lightingWGSL);
-  const renderPipeline=shadow=>d.createRenderPipelineAsync({
-    label:shadow?'Terrain sun casters':'Virtual terrain',layout:pipelineLayout(drawLayout),
+  const renderPipeline=(shadow,mirror=false)=>d.createRenderPipelineAsync({
+    label:shadow?'Terrain sun casters':mirror?'Reflected banks':'Virtual terrain',layout:pipelineLayout(drawLayout),
     vertex:{module:surface,entryPoint:shadow?'terrainShadow':'terrainVS'},
     fragment:shadow?undefined:{module:surface,entryPoint:'groundFS',targets:colourTargets},
-    primitive:{topology:'triangle-list',cullMode:'back',frontFace:'ccw'},
+    // A distorted reflection ray can cross the water plane inside a bank.
+    // The first surface above the clip plane is then the back of the hill.
+    // Let it write depth before drawing distant windows and lantern halos.
+    primitive:{topology:'triangle-list',cullMode:mirror?'none':'back',frontFace:'ccw'},
     // Negative depth bias pushes a reverse-Z caster away from the light.
     // The slope term matters most on oblique banks at sunset.
     depthStencil:shadow?{...depthState,depthBias:-2,depthBiasSlopeScale:-1.5}:depthState
@@ -100,7 +103,7 @@ export async function gpuTerrain({device,globals,code,land,maps}){
   const pipelines=Promise.all([
     computePipeline('selectLand',selection,selectionWGSL),
     computePipeline('bakeLand',bakeLayout,soilWGSL+bakeWGSL),
-    renderPipeline(false),renderPipeline(true)
+    renderPipeline(false),renderPipeline(true),renderPipeline(false,true)
   ]);
   const index=gridIndices(),U=GPUBufferUsage;
   const indices=own(gpuBuffer(d,index,U.INDEX,'Reusable patch lattice'));
@@ -114,10 +117,10 @@ export async function gpuTerrain({device,globals,code,land,maps}){
   const source=fields(d,land,maps,common,own);
   land.gpuTerrainFields={device,layout:common,group:source.group,...source.heights};
   const cache=createTerrainCache(d,land,stats,{bakeLayout,drawLayout,main,shadow});
-  const [choose,bake,drawSurface,drawShadow]=await pipelines;
+  const [choose,bake,drawSurface,drawShadow,drawMirror]=await pipelines;
 
-  function render(pass,casting){
-    pass.setPipeline(casting?drawShadow:drawSurface);
+  function render(pass,pipeline,casting=0){
+    pass.setPipeline(pipeline);
     pass.setBindGroup(1,source.group);
     pass.setBindGroup(2,cache.bindings(casting));
     pass.setIndexBuffer(indices,'uint16');
@@ -136,8 +139,9 @@ export async function gpuTerrain({device,globals,code,land,maps}){
       pass.dispatchWorkgroups(candidates/64);
       cache.bake(pass,bake);
     },
-    draw(pass){render(pass,0);},
-    shadow(pass,layer){render(pass,1+layer);},
+    draw(pass){render(pass,drawSurface);},
+    reflect(pass){render(pass,drawMirror);},
+    shadow(pass,layer){render(pass,drawShadow,1+layer);},
     destroy(){
       if(land.gpuTerrainFields?.group===source.group)delete land.gpuTerrainFields;
       cache.destroy();for(const item of resources)item.destroy();
